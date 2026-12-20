@@ -32,7 +32,7 @@ const pullRequest = (number: number, labels: string[]): PullRequest => ({
 
 const tick = (milliseconds = 120) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function setup() {
+async function setup(openUrl: (url: string) => void = () => undefined) {
   let finish: (outcome: TaskOutcome) => void = () => undefined;
   const deck = new Deck({
     config: parseConfig({ filters: { pullRequests: { labels: ['agent'] } } }),
@@ -50,7 +50,7 @@ async function setup() {
     agentIds: ['claude-code', 'codex'],
   });
   await deck.refresh();
-  const app = render(<App deck={deck} />);
+  const app = render(<App deck={deck} openUrl={openUrl} />);
   await tick();
   const press = async (keys: string) => {
     app.stdin.write(keys);
@@ -134,6 +134,23 @@ describe('App', () => {
     await press('\r');
     expect(deck.queue.get('pr:2')?.status).toBe('running');
     deck.queue.cancelAll();
+    app.unmount();
+  });
+
+  it('opens the selected issue or pull request in the browser with o', async () => {
+    const opened: string[] = [];
+    const { app, press } = await setup((url) => opened.push(url));
+    await press('o');
+    expect(opened).toEqual(['u']);
+    expect(app.lastFrame()).toContain('Opened u in the browser');
+
+    await press('2');
+    await press('o');
+    expect(opened).toEqual(['u', 'u']);
+
+    await press('3');
+    await press('o');
+    expect(opened).toEqual(['u', 'u']);
     app.unmount();
   });
 

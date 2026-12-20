@@ -59,6 +59,7 @@ Options: `--config <path>`, `--repo <owner/name>`, `--agent <id>`, `--mode auto|
 | `1` `2` `3`, `Tab` | Switch between Issues, Pull requests and Queue |
 | `↑` `↓`, `j` `k`, `g` `G` | Move the selection |
 | `Enter` | Issues: start the agent on the issue (one that already succeeded is rerun with `r` in the Queue). Pull requests: add the PR to the driving queue |
+| `o` | Issues / Pull requests: open the selected item in the browser |
 | `v` | Pull requests: toggle between filtered and all open PRs |
 | `c` / `r` / `x` | Queue: cancel / retry / remove the selected task |
 | `PgUp` `PgDn` | Queue: scroll the agent log |
