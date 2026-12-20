@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { claudeCode, formatClaudeStreamLine } from '../src/agents/claude-code.js';
 import { cline } from '../src/agents/cline.js';
@@ -35,6 +38,8 @@ describe('adapter command construction', () => {
     ).toEqual({
       command: '/opt/claude',
       args: [
+        '--max-turns',
+        '40',
         '-p',
         PROMPT,
         '--output-format',
@@ -46,8 +51,6 @@ describe('adapter command construction', () => {
         'opus',
         '--allowedTools',
         'Edit,Bash(npm test)',
-        '--max-turns',
-        '40',
       ],
       cwd: CWD,
     });
@@ -79,6 +82,9 @@ describe('adapter command construction', () => {
     expect(
       build(copilot, { allowAllTools: false, allowTools: ['write', 'shell(npm)'], model: 'gpt-5' }).args,
     ).toEqual(['-p', PROMPT, '--allow-tool', 'write', '--allow-tool', 'shell(npm)', '--no-color', '--model', 'gpt-5']);
+    expect(build(copilot, { extraArgs: ['--log-level', 'debug'] }).args.slice(0, 4)).toEqual([
+      '--log-level', 'debug', '-p', PROMPT,
+    ]);
   });
 
   it('cline: headless prompt with auto-approval', () => {
@@ -139,10 +145,42 @@ describe('adapter command construction', () => {
     ]);
   });
 
-  it('ignores settings of the wrong type', () => {
-    expect(build(codex, { model: 5, extraArgs: 'nope', command: '' } as unknown as AgentSettings)).toEqual(
-      build(codex),
-    );
+  it('never falls back to a permissive default for a wrongly typed setting', () => {
+    const bad = (settings: object) => settings as unknown as AgentSettings;
+    expect(() => build(copilot, bad({ allowAllTools: 'false' }))).toThrow(/allowAllTools/);
+    expect(() => build(cline, bad({ autoApprove: 'false' }))).toThrow(/autoApprove/);
+    expect(() => build(copilot, bad({ allowAllTools: false, allowTools: 'shell(git)' }))).toThrow(/allowTools/);
+    expect(() => build(codex, bad({ extraArgs: 'nope' }))).toThrow(/extraArgs/);
+    expect(build(codex, bad({ model: 5, command: '' }))).toEqual(build(codex));
+  });
+
+  it('mini-swe-agent: fails a run that stopped at a limit although mini exited 0', async () => {
+    const scratchDir = mkdtempSync(join(tmpdir(), 'ovd-mini-'));
+    try {
+      const context = { prompt: PROMPT, cwd: CWD, settings: {}, scratchDir };
+      const trajectory = join(scratchDir, 'mini.traj.json');
+      expect(miniSweAgent.buildCommand(context).args).toEqual([
+        '--task', PROMPT, '--yolo', '--exit-immediately', '--output', trajectory,
+      ]);
+      const run = (exitStatus?: string) =>
+        runAgent(miniSweAgent, context, {
+          runner: fakeRunner(() => {
+            if (exitStatus !== undefined) writeFileSync(trajectory, JSON.stringify({ info: { exit_status: exitStatus } }));
+            return {};
+          }).runner,
+        });
+
+      expect(await run('Submitted')).toEqual({ status: 'success', exitCode: 0 });
+      expect(await run('LimitsExceeded')).toEqual({
+        status: 'failure',
+        exitCode: 0,
+        message: 'mini-SWE-agent stopped without finishing (LimitsExceeded)',
+      });
+      rmSync(trajectory);
+      expect((await run()).status).toBe('failure');
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -172,6 +210,29 @@ describe('runAgent', () => {
     expect(result).toEqual({ status: 'success', exitCode: 0 });
     expect(calls).toEqual([{ ...build(codex), env: { API_KEY_NAME: 'value' } }]);
     expect(output).toEqual(['first line', 'second line', 'warning', 'partial']);
+  });
+
+  it('ends lines at carriage returns and emits an over-long line in pieces', async () => {
+    const output: string[] = [];
+    const { runner } = fakeRunner((_spec, options) => {
+      options.onOutput?.('10%\r50%\r', 'stdout');
+      options.onOutput?.('100%\r', 'stdout');
+      options.onOutput?.('\ndone\r\n', 'stdout');
+      options.onOutput?.('x'.repeat(40_000), 'stdout');
+      return {};
+    });
+    await runAgent(codex, context, { runner, onOutput: (text) => output.push(text) });
+
+    expect(output.slice(0, 4)).toEqual(['10%', '50%', '100%', 'done']);
+    expect(output.slice(4).map((line) => line.length)).toEqual([16_384, 16_384, 7232]);
+  });
+
+  it('reports an adapter that cannot build its command as a failure', async () => {
+    const { runner, calls } = fakeRunner();
+    const result = await runAgent(copilot, { ...context, settings: { allowAllTools: 'no' } }, { runner });
+    expect(result.status).toBe('failure');
+    expect(result.message).toContain('allowAllTools');
+    expect(calls).toEqual([]);
   });
 
   it('reports a non-zero exit as failure', async () => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -62,16 +62,49 @@ describe('config', () => {
     expect(() => parseConfig({ filters: { pullRequests: { reviewStates: ['maybe'] } } })).toThrow(/reviewStates/);
   });
 
+  it('validates agent sections against what each agent accepts', () => {
+    expect(() => parseConfig({ agents: { 'claude-code': { permisionMode: 'acceptEdits' } } })).toThrow(/permisionMode/);
+    expect(() => parseConfig({ agents: { claude: {} } })).toThrow(/unknown agent/);
+    expect(() => parseConfig({ agents: { copilot: { allowAllTools: 'false' } } })).toThrow(/allowAllTools/);
+    expect(() => parseConfig({ agents: { cline: { autoApprove: 'false' } } })).toThrow(/autoApprove/);
+    expect(() => parseConfig({ agents: { copilot: { allowTools: 'shell(git)' } } })).toThrow(/allowTools/);
+    expect(parseConfig({ agents: { copilot: { allowAllTools: false, allowTools: ['shell(git)'] } } }).agents.copilot).toEqual({
+      allowAllTools: false,
+      allowTools: ['shell(git)'],
+    });
+  });
+
+  it('accepts only usable branch prefixes and poll intervals', () => {
+    for (const branchPrefix of ['', '-x/', '/x', 'a..b/', 'a//b', 'a b/']) {
+      expect(() => parseConfig({ branchPrefix })).toThrow(/branchPrefix/);
+    }
+    expect(parseConfig({ branchPrefix: 'bots/ovd-' }).branchPrefix).toBe('bots/ovd-');
+    expect(() => parseConfig({ pollIntervalSeconds: 3_000_000 })).toThrow(/pollIntervalSeconds/);
+  });
+
+  it('finds the config file in a fallback directory, preferring the given one', async () => {
+    const nested = join(directory, 'packages', 'app');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(directory, 'ovd.config.yaml'), 'concurrency: 5\n');
+    expect((await loadConfig(nested, undefined, [directory])).config.concurrency).toBe(5);
+
+    writeFileSync(join(nested, 'ovd.config.yml'), 'concurrency: 7\n');
+    expect((await loadConfig(nested, undefined, [directory])).config.concurrency).toBe(7);
+  });
+
   it('fails clearly for a missing explicit file', async () => {
     await expect(loadConfig(directory, 'nope.yaml')).rejects.toThrow(/Config file not found/);
   });
 
   it('places worktrees under the home directory unless configured', () => {
     expect(resolveWorktreeRoot(parseConfig({}), 'acme/app', join('home', 'me'))).toBe(
-      join('home', 'me', '.ovd', 'worktrees', 'acme-app'),
+      join('home', 'me', '.ovd', 'worktrees', 'acme', 'app'),
     );
     expect(resolveWorktreeRoot(parseConfig({ worktreeDir: '~/trees' }), 'acme/app', directory)).toBe(
-      join(directory, 'trees', 'acme-app'),
+      join(directory, 'trees', 'acme', 'app'),
+    );
+    expect(resolveWorktreeRoot(parseConfig({}), 'a-b/c', 'home')).not.toBe(
+      resolveWorktreeRoot(parseConfig({}), 'a/b-c', 'home'),
     );
   });
 });

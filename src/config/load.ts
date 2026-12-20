@@ -13,11 +13,21 @@ export interface LoadedConfig {
   path?: string;
 }
 
-/** Loads `explicitPath`, or the first config file found in `directory`, or defaults. */
-export async function loadConfig(directory: string, explicitPath?: string): Promise<LoadedConfig> {
+/**
+ * Loads `explicitPath` (relative to `directory`), or the first config file found
+ * in `directory` and then in `fallbackDirectories` (such as the repository
+ * root), or defaults.
+ */
+export async function loadConfig(
+  directory: string,
+  explicitPath?: string,
+  fallbackDirectories: string[] = [],
+): Promise<LoadedConfig> {
   const path = explicitPath
     ? resolve(directory, explicitPath)
-    : CONFIG_FILE_NAMES.map((name) => join(directory, name)).find((candidate) => existsSync(candidate));
+    : [directory, ...fallbackDirectories]
+        .flatMap((candidate) => CONFIG_FILE_NAMES.map((name) => join(candidate, name)))
+        .find((candidate) => existsSync(candidate));
   if (path === undefined) return { config: parseConfig({}) };
   if (!existsSync(path)) throw new Error(`Config file not found: ${path}`);
   let raw: unknown;
@@ -30,8 +40,10 @@ export async function loadConfig(directory: string, explicitPath?: string): Prom
 }
 
 export function resolveWorktreeRoot(config: Config, repo: string, home = homedir()): string {
-  const slug = repo.replace('/', '-');
-  if (!config.worktreeDir) return join(home, '.ovd', 'worktrees', slug);
+  // Owner and name stay separate directories: joining them with "-" would give
+  // "a-b/c" and "a/b-c" the same worktree root.
+  const [owner = '', name = ''] = repo.split('/');
+  if (!config.worktreeDir) return join(home, '.ovd', 'worktrees', owner, name);
   const expanded = config.worktreeDir.replace(/^~(?=$|[\\/])/, home);
-  return join(isAbsolute(expanded) ? expanded : resolve(expanded), slug);
+  return join(isAbsolute(expanded) ? expanded : resolve(expanded), owner, name);
 }

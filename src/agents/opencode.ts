@@ -8,6 +8,7 @@ import { settingsOf, type AgentAdapter } from './types.js';
 export const opencode: AgentAdapter = {
   id: 'opencode',
   displayName: 'OpenCode',
+  settingTypes: { autoApprove: 'boolean', agent: 'string' },
   buildCommand({ prompt, cwd, settings }) {
     const agent = settingsOf.string(settings, 'agent');
     return {

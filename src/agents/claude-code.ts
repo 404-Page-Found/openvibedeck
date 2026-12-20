@@ -45,11 +45,13 @@ export function formatClaudeStreamLine(line: string): string | null {
 export const claudeCode: AgentAdapter = {
   id: 'claude-code',
   displayName: 'Claude Code',
+  settingTypes: { permissionMode: 'string', allowedTools: 'string[]' },
   buildCommand({ prompt, cwd, settings }) {
     const allowedTools = settingsOf.strings(settings, 'allowedTools');
     return {
       command: settingsOf.command(settings, 'claude'),
       args: [
+        ...settingsOf.extraArgs(settings),
         '-p',
         prompt,
         '--output-format',
@@ -59,7 +61,6 @@ export const claudeCode: AgentAdapter = {
         settingsOf.string(settings, 'permissionMode') ?? 'acceptEdits',
         ...settingsOf.model(settings, '--model'),
         ...(allowedTools.length > 0 ? ['--allowedTools', allowedTools.join(',')] : []),
-        ...settingsOf.extraArgs(settings),
       ],
       cwd,
     };

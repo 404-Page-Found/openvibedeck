@@ -15,7 +15,7 @@ drives open pull requests through review, using the coding agent CLI of your cho
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 22.13 or newer
 - git
 - [GitHub CLI](https://cli.github.com) (`gh`)
 - At least one supported agent CLI, installed and authenticated
@@ -33,13 +33,15 @@ npm link           # puts `ovd` on your PATH
 
 `ovd` talks to GitHub only through `gh`. Either log in once with `gh auth login`, or
 export a token as `GH_TOKEN` or `GITHUB_TOKEN` (which `gh` picks up). `ovd` never reads,
-stores or logs the token, and there is no place for one in the config file. Agent CLIs
-use their own existing logins.
+stores or logs the token. The config file has no token setting, but `agents.<id>.env` can
+hold arbitrary variables, so keep tokens out of a committed config. Agent CLIs use their
+own existing logins.
 
 ## Usage
 
 Run `ovd` inside a clone of the repository you want to work on (it needs the clone to
-create worktrees):
+create worktrees). Branches are fetched from and pushed to the clone's `origin`, so
+`ovd` refuses to start when the target repository is not the one `origin` points to:
 
 ```sh
 cd path/to/your/repo
@@ -56,7 +58,7 @@ Options: `--config <path>`, `--repo <owner/name>`, `--agent <id>`, `--mode auto|
 | --- | --- |
 | `1` `2` `3`, `Tab` | Switch between Issues, Pull requests and Queue |
 | `↑` `↓`, `j` `k`, `g` `G` | Move the selection |
-| `Enter` | Issues: start the agent on the issue. Pull requests: add the PR to the driving queue |
+| `Enter` | Issues: start the agent on the issue (one that already succeeded is rerun with `r` in the Queue). Pull requests: add the PR to the driving queue |
 | `v` | Pull requests: toggle between filtered and all open PRs |
 | `c` / `r` / `x` | Queue: cancel / retry / remove the selected task |
 | `PgUp` `PgDn` | Queue: scroll the agent log |
@@ -73,14 +75,17 @@ with their state, and streams the selected task's agent log.
 ### What happens to an issue
 
 1. `ovd` fetches the default branch and creates a worktree on a new branch
-   `ovd/issue-<n>` (under `~/.ovd/worktrees/<owner>-<repo>/`).
+   `ovd/issue-<n>` (under `~/.ovd/worktrees/<owner>/<repo>/`).
 2. The task (issue title, body, rules) is written to `.ovd-task.md` in the worktree and
-   the agent is told to read it. The file is deleted before anything is committed.
+   the agent is told to read it. The file is listed in the clone's `.git/info/exclude`
+   so the agent cannot commit it, and is deleted when the agent exits. A repository
+   that tracks a file of that name cannot be processed.
 3. When the agent exits successfully, `ovd` commits anything left uncommitted, pushes
    the branch and opens a PR that closes the issue. If the agent changed nothing, the
    task fails.
 4. The worktree is removed on success. On failure or cancel it is kept, and a retry
-   continues from it.
+   continues from it. `ovd` only ever deletes worktrees through git: a directory in the
+   way that is not a worktree of the clone makes the task fail instead of being removed.
 
 ### What happens to a PR
 
@@ -93,16 +98,19 @@ listed but cannot be driven.
 
 - **Manual** (default): the Pull requests view lists the PRs matching
   `filters.pullRequests`; press `Enter` to add one to the queue.
-- **Auto**: after each refresh, every matching PR is queued. A PR is driven once, then
-  again only when a review newer than the last run appears or its checks are failing, up
-  to `maxAutoAttempts` times per session. This memory is not persisted, so restarting
-  `ovd` drives matching PRs again.
+- **Auto**: after each refresh, every matching PR is queued, except PRs from forks. A PR
+  is driven once, then again only when a review submitted after the last run started
+  appears or its checks are failing, up to `maxAutoAttempts` times per session. A
+  cancelled run counts as an attempt, so cancelling a PR does not queue it straight
+  back. This memory is not persisted, so restarting `ovd` drives matching PRs again.
 
 ## Configuration
 
 Copy [`ovd.config.example.yaml`](ovd.config.example.yaml) to `ovd.config.yaml` in the
-repository you run `ovd` from (or pass `--config`). Every key is optional and unknown
-keys are rejected.
+repository you run `ovd` from (or pass `--config`); it is looked up in the current
+directory and then in the repository root. Every key is optional. Unknown keys and
+wrongly typed values are rejected everywhere, including under `agents.<id>`, where each
+agent accepts only the common keys and its own extra settings listed below.
 
 ```yaml
 defaultAgent: claude-code
@@ -136,8 +144,8 @@ PRs. The other criteria are applied only to the PRs that were loaded.
 ### Agents
 
 Every agent accepts `command` (executable name or path), `model`, `extraArgs` (inserted
-into the command line) and `env` (extra environment variables; do not put secrets in a
-committed file).
+into the command line before the prompt) and `env` (extra environment variables; do not
+put secrets in a committed file).
 
 | Id | Command run | Extra settings |
 | --- | --- | --- |
@@ -147,12 +155,20 @@ committed file).
 | `cline` | `cline --auto-approve true <prompt>` | `autoApprove`, `provider` |
 | `opencode` | `opencode run --auto <prompt>` | `autoApprove`, `agent` |
 | `pi` | `pi -p <prompt>` | `provider` |
-| `mini-swe-agent` | `mini --task <prompt> --yolo --exit-immediately` | `config` |
+| `mini-swe-agent` | `mini --task <prompt> --yolo --exit-immediately --output <file>` | `config` |
 
 Claude Code defaults to `acceptEdits`, which lets it edit files but not run shell
 commands, so it cannot run tests unless you set `permissionMode: bypassPermissions` or
 list `allowedTools`. The other agents run with tool auto-approval because their
 non-interactive modes cannot ask.
+
+Codex's default `workspace-write` sandbox has no network access, so it cannot fetch CI
+logs with `gh` or install dependencies while driving a PR. To allow that, set
+`extraArgs: ["-c", "sandbox_workspace_write.network_access=true"]` or a wider `sandbox`.
+
+`mini` exits with code 0 even when it stops at its cost, step or time limit, so `ovd`
+reads the exit status from the trajectory file it asks `mini` to write and fails the
+task unless the agent submitted its work.
 
 > **Security.** Agents run unattended with your local permissions, and issue and review
 > text is untrusted input that could try to steer them. Limit what gets queued with
@@ -172,6 +188,7 @@ output streaming, cancellation and success/failure reporting are shared.
    export const myAgent: AgentAdapter = {
      id: 'my-agent',              // used in the config file and --agent
      displayName: 'My Agent',
+     settingTypes: { yes: 'boolean' },   // extra keys accepted under agents.my-agent
      buildCommand({ prompt, cwd, settings }) {
        return {
          command: settingsOf.command(settings, 'my-agent'),
@@ -180,7 +197,9 @@ output streaming, cancellation and success/failure reporting are shared.
        };
      },
      // Optional: formatLine(line) to prettify structured output (see claude-code.ts),
-     // and isSuccess(result) when exit code 0 is not the right success test.
+     // isSuccess({ code }) when exit code 0 is not the right success test (only the exit
+     // code is available, output is streamed rather than buffered), and verify(context)
+     // to fail a run that exited cleanly without finishing (see mini-swe-agent.ts).
    };
    ```
 
@@ -191,7 +210,9 @@ output streaming, cancellation and success/failure reporting are shared.
 2. Add it to the list at the bottom of `src/agents/registry.ts`.
 3. Add a command-construction test to `test/agents.test.ts`.
 
-Settings under `agents.my-agent` in the config reach the adapter as `settings`.
+Settings under `agents.my-agent` in the config reach the adapter as `settings`. Keys other
+than the common ones must be declared in `settingTypes` (`string`, `boolean` or
+`string[]`), otherwise the config is rejected.
 
 ## Architecture
 

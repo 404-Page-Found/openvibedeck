@@ -31,15 +31,16 @@ export type ProcessRunner = (spec: SpawnSpec, options?: ExecOptions) => Promise<
 
 const KILL_GRACE_MS = 5000;
 
-function killTree(child: ChildProcess): void {
-  if (child.pid === undefined) return;
+/** Terminates the process tree; returns a function that cancels the pending escalation. */
+function killTree(child: ChildProcess): () => void {
+  if (child.pid === undefined) return () => undefined;
   if (process.platform === 'win32') {
     // child.kill() only terminates the shim process on Windows, not its children.
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on(
       'error',
       () => child.kill(),
     );
-    return;
+    return () => undefined;
   }
   const pid = child.pid;
   const signalGroup = (sig: NodeJS.Signals): void => {
@@ -50,10 +51,11 @@ function killTree(child: ChildProcess): void {
     }
   };
   signalGroup('SIGTERM');
-  const timer = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) signalGroup('SIGKILL');
-  }, KILL_GRACE_MS);
+  // Escalate even when the leader has exited: a descendant that ignores SIGTERM
+  // can keep the pipes open, and then the run would never settle.
+  const timer = setTimeout(() => signalGroup('SIGKILL'), KILL_GRACE_MS);
   timer.unref();
+  return () => clearTimeout(timer);
 }
 
 export const spawnRunner: ProcessRunner = (spec, options = {}) =>
@@ -89,15 +91,22 @@ export const spawnRunner: ProcessRunner = (spec, options = {}) =>
       child.stdin.end(spec.stdin);
     }
 
-    const onAbort = (): void => killTree(child);
+    let cancelEscalation = (): void => undefined;
+    const onAbort = (): void => {
+      cancelEscalation = killTree(child);
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
 
     child.on('error', (error) => {
       signal?.removeEventListener('abort', onAbort);
+      cancelEscalation();
       reject(error);
     });
+    // `close` fires once the whole tree has released the pipes, so the group is
+    // gone and its id must not be signalled any more.
     child.on('close', (code) => {
       signal?.removeEventListener('abort', onAbort);
+      cancelEscalation();
       resolve({ code, stdout, stderr });
     });
   });

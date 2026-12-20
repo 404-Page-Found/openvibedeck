@@ -58,27 +58,46 @@ interface RawPullRequest extends RawIssue {
   comments?: { author?: RawActor | null; body?: string }[] | null;
 }
 
+interface RawPageInfo {
+  hasNextPage?: boolean;
+  endCursor?: string | null;
+}
+
+interface RawThreadComments {
+  pageInfo?: RawPageInfo;
+  nodes?: { author?: RawActor | null; body?: string }[];
+}
+
+interface RawThread {
+  id?: string;
+  isResolved?: boolean;
+  path?: string;
+  line?: number | null;
+  comments?: RawThreadComments;
+}
+
 interface RawThreads {
   data?: {
     repository?: {
       pullRequest?: {
-        reviewThreads?: {
-          nodes?: {
-            isResolved?: boolean;
-            path?: string;
-            line?: number | null;
-            comments?: { nodes?: { author?: RawActor | null; body?: string }[] };
-          }[];
-        };
+        reviewThreads?: { pageInfo?: RawPageInfo; nodes?: RawThread[] };
       };
     };
   };
 }
 
+interface RawThreadCommentsPage {
+  data?: { node?: { comments?: RawThreadComments } };
+}
+
 const PR_LIST_FIELDS =
   'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,url,isCrossRepository,latestReviews';
 
-const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line comments(first:30){nodes{author{login} body}}}}}}}`;
+const THREAD_COMMENTS = 'pageInfo{hasNextPage endCursor} nodes{author{login} body}';
+
+const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:100){${THREAD_COMMENTS}}}}}}}`;
+
+const THREAD_COMMENTS_QUERY = `query($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$cursor){${THREAD_COMMENTS}}}}}`;
 
 const login = (actor?: RawActor | null): string => actor?.login ?? 'unknown';
 
@@ -265,32 +284,17 @@ export class GitHub implements GitHubApi {
         '--json',
         `${PR_LIST_FIELDS},body,comments`,
       ]),
-      this.json<RawThreads>([
-        'api',
-        'graphql',
-        '-f',
-        `query=${THREADS_QUERY}`,
-        '-f',
-        `owner=${owner}`,
-        '-f',
-        `name=${name}`,
-        '-F',
-        `number=${number}`,
-      ]),
+      this.unresolvedThreads(owner, name, number),
     ]);
     const toComment = (comment: { author?: RawActor | null; body?: string }): Comment => ({
       author: login(comment.author),
       body: comment.body ?? '',
     });
-    const reviewThreads: ReviewThread[] = (
-      threads.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []
-    )
-      .filter((thread) => !thread.isResolved)
-      .map((thread) => ({
-        path: thread.path ?? '',
-        line: thread.line ?? undefined,
-        comments: (thread.comments?.nodes ?? []).map(toComment),
-      }));
+    const reviewThreads: ReviewThread[] = threads.map((thread) => ({
+      path: thread.path ?? '',
+      line: thread.line ?? undefined,
+      comments: (thread.comments?.nodes ?? []).map(toComment),
+    }));
     return {
       ...toPullRequest(raw),
       body: raw.body ?? '',
@@ -302,6 +306,45 @@ export class GitHub implements GitHubApi {
       comments: (raw.comments ?? []).map(toComment),
       threads: reviewThreads,
     };
+  }
+
+  private graphql<T>(query: string, variables: Record<string, string | number | undefined>): Promise<T> {
+    return this.json<T>([
+      'api',
+      'graphql',
+      '-f',
+      `query=${query}`,
+      ...Object.entries(variables).flatMap(([key, value]) =>
+        value === undefined ? [] : [typeof value === 'number' ? '-F' : '-f', `${key}=${value}`],
+      ),
+    ]);
+  }
+
+  /** Every unresolved review thread of a PR with all of its comments, following pagination. */
+  private async unresolvedThreads(owner: string, name: string, number: number): Promise<RawThread[]> {
+    const unresolved: RawThread[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.graphql<RawThreads>(THREADS_QUERY, { owner, name, number, cursor });
+      const connection = page.data?.repository?.pullRequest?.reviewThreads;
+      unresolved.push(...(connection?.nodes ?? []).filter((thread) => !thread.isResolved));
+      cursor = connection?.pageInfo?.hasNextPage ? (connection.pageInfo.endCursor ?? undefined) : undefined;
+    } while (cursor !== undefined);
+
+    for (const thread of unresolved) {
+      const comments = [...(thread.comments?.nodes ?? [])];
+      let pageInfo = thread.comments?.pageInfo;
+      while (thread.id !== undefined && pageInfo?.hasNextPage && pageInfo.endCursor) {
+        const page = await this.graphql<RawThreadCommentsPage>(THREAD_COMMENTS_QUERY, {
+          id: thread.id,
+          cursor: pageInfo.endCursor,
+        });
+        comments.push(...(page.data?.node?.comments?.nodes ?? []));
+        pageInfo = page.data?.node?.comments?.pageInfo;
+      }
+      thread.comments = { nodes: comments };
+    }
+    return unresolved;
   }
 
   async findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined> {

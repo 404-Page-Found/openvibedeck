@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +59,8 @@ afterEach(() => {
 function setup(options: {
   ahead?: number;
   existingPullRequest?: string;
+  trackedFiles?: string[];
+  git?: Partial<GitApi>;
   agent?: (spec: SpawnSpec, execOptions: ExecOptions) => Partial<ExecResult> | Promise<Partial<ExecResult>>;
   overrides?: Partial<JobDependencies>;
 }) {
@@ -76,8 +78,11 @@ function setup(options: {
       events.push(`commit ${message}`);
       return true;
     },
+    isTracked: async (_cwd, file) => (options.trackedFiles ?? []).includes(file),
+    excludeLocally: async (_cwd, pattern) => void events.push(`exclude ${pattern}`),
     aheadCount: async () => options.ahead ?? 1,
     push: async (_cwd, branch) => void events.push(`push ${branch}`),
+    ...options.git,
   };
   const github: GitHubApi = {
     listIssues: async () => [issue],
@@ -128,6 +133,7 @@ describe('JobRunner: issue to pull request', () => {
     expect(events).toEqual([
       'fetch main',
       'worktree ovd/issue-7 from origin/main reset=false',
+      'exclude /.ovd-task.md',
       'commit Resolve #7: Crash on empty input',
       'push ovd/issue-7',
       'create pr ovd/issue-7 -> main: Crash on empty input | Closes #7',
@@ -181,6 +187,48 @@ describe('JobRunner: issue to pull request', () => {
     expect(events.some((event) => event.startsWith('push'))).toBe(false);
   });
 
+  it('leaves a task file tracked by the repository alone and fails', async () => {
+    const { jobs, agent, context } = setup({
+      trackedFiles: [TASK_FILE],
+      git: {
+        ensureWorktree: async (request) => {
+          await mkdir(request.path, { recursive: true });
+          writeFileSync(join(request.path, TASK_FILE), 'project notes\n');
+        },
+      },
+    });
+    const outcome = await jobs.run({ kind: 'issue', number: 7, agentId: 'claude-code' }, context);
+
+    expect(outcome.status).toBe('failed');
+    expect(outcome.message).toContain(TASK_FILE);
+    expect(agent.calls).toHaveLength(0);
+    expect(readFileSync(join(root, 'issue-7', TASK_FILE), 'utf8')).toBe('project notes\n');
+    expect(events.some((event) => event.startsWith('commit'))).toBe(false);
+  });
+
+  it('does not open a pull request when cancelled during the push', async () => {
+    const { jobs, context, controller } = setup({
+      git: { push: async () => controller.abort() },
+    });
+    const outcome = await jobs.run({ kind: 'issue', number: 7, agentId: 'claude-code' }, context);
+    expect(outcome.status).toBe('cancelled');
+    expect(events.some((event) => event.startsWith('create pr'))).toBe(false);
+  });
+
+  it('reports a worktree that could not be removed after a successful run', async () => {
+    const { jobs, context } = setup({
+      git: {
+        removeWorktree: async () => {
+          throw new Error('worktree is locked');
+        },
+      },
+    });
+    const outcome = await jobs.run({ kind: 'issue', number: 7, agentId: 'claude-code' }, context);
+    expect(outcome.status).toBe('succeeded');
+    expect(outcome.message).toContain('could not be removed');
+    expect(logs.some((line) => line.includes('worktree is locked'))).toBe(true);
+  });
+
   it('fails for an unknown agent', async () => {
     const { jobs, context } = setup({});
     const outcome = await jobs.run({ kind: 'issue', number: 7, agentId: 'nope' }, context);
@@ -209,6 +257,7 @@ describe('JobRunner: driving a pull request', () => {
     expect(events).toEqual([
       'fetch feature/parser',
       'worktree ovd/pr-12 from origin/feature/parser reset=true',
+      'exclude /.ovd-task.md',
       'commit Address feedback on #12',
       'push feature/parser',
       'remove worktree',

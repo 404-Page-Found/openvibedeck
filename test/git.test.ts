@@ -1,10 +1,24 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Git } from '../src/git/git.js';
+import { Git, parseRepoSlug } from '../src/git/git.js';
 import { spawnRunner } from '../src/util/exec.js';
+
+// Inherited variables such as GIT_DIR or GIT_INDEX_FILE (set when tests run from
+// a git hook) would point the fixture's git commands at the caller's repository.
+const inheritedGitEnv = new Map<string, string | undefined>();
+beforeAll(() => {
+  for (const name of Object.keys(process.env)) {
+    if (!name.startsWith('GIT_')) continue;
+    inheritedGitEnv.set(name, process.env[name]);
+    delete process.env[name];
+  }
+});
+afterAll(() => {
+  for (const [name, value] of inheritedGitEnv) process.env[name] = value;
+});
 
 // Exercises the real git binary against a throwaway remote and clone.
 describe('Git (integration)', () => {
@@ -19,7 +33,8 @@ describe('Git (integration)', () => {
     const remote = join(base, 'remote.git');
     const seed = join(base, 'seed');
     clone = join(base, 'clone');
-    run(base, 'init', '--bare', '--initial-branch=main', remote);
+    run(base, 'init', '--bare', remote);
+    run(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
     run(base, 'clone', remote, seed);
     for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@example.test'], ['commit.gpgsign', 'false']] as const) {
       run(seed, 'config', key, value);
@@ -61,18 +76,90 @@ describe('Git (integration)', () => {
   });
 
   it('reuses the existing branch when not resetting, and discards local state when resetting', async () => {
-    const path = join(base, 'worktrees', 'issue-1');
-    await git.ensureWorktree({ path, branch: 'ovd/issue-1', startPoint: 'origin/main', reset: false });
+    const path = join(base, 'worktrees', 'issue-2');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-2', startPoint: 'origin/main', reset: true });
+    writeFileSync(join(path, 'fix.txt'), 'fixed\n');
+    expect(await git.commitAll(path, 'Resolve #2')).toBe(true);
+    await git.removeWorktree(path);
+
+    await git.ensureWorktree({ path, branch: 'ovd/issue-2', startPoint: 'origin/main', reset: false });
     expect(existsSync(join(path, 'fix.txt'))).toBe(true);
 
     writeFileSync(join(path, 'scratch.txt'), 'uncommitted\n');
-    await git.ensureWorktree({ path, branch: 'ovd/issue-1', startPoint: 'origin/main', reset: false });
+    await git.ensureWorktree({ path, branch: 'ovd/issue-2', startPoint: 'origin/main', reset: false });
     expect(existsSync(join(path, 'scratch.txt'))).toBe(true);
 
-    await git.ensureWorktree({ path, branch: 'ovd/issue-1', startPoint: 'origin/main', reset: true });
+    await git.ensureWorktree({ path, branch: 'ovd/issue-2', startPoint: 'origin/main', reset: true });
     expect(existsSync(join(path, 'scratch.txt'))).toBe(false);
     expect(existsSync(join(path, 'fix.txt'))).toBe(false);
     await git.removeWorktree(path);
+  });
+
+  it('never adopts or deletes a directory that is not a worktree of the clone', async () => {
+    const path = join(base, 'worktrees', 'foreign');
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, 'precious.txt'), 'keep me\n');
+    const request = { path, branch: 'ovd/foreign', startPoint: 'origin/main' };
+
+    await expect(git.ensureWorktree({ ...request, reset: false })).rejects.toThrow(/not a worktree/);
+    await expect(git.ensureWorktree({ ...request, reset: true })).rejects.toThrow(/not a worktree/);
+    await expect(git.removeWorktree(path)).rejects.toThrow(/not a worktree/);
+    expect(readFileSync(join(path, 'precious.txt'), 'utf8')).toBe('keep me\n');
+  });
+
+  it('refuses to reuse a worktree that is on another branch', async () => {
+    const path = join(base, 'worktrees', 'issue-3');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-3', startPoint: 'origin/main', reset: false });
+    await expect(
+      git.ensureWorktree({ path, branch: 'ovd/other', startPoint: 'origin/main', reset: false }),
+    ).rejects.toThrow(/instead of ovd\/other/);
+    await git.removeWorktree(path);
+  });
+
+  it('keeps a locked worktree that git refuses to remove', async () => {
+    const path = join(base, 'worktrees', 'issue-4');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-4', startPoint: 'origin/main', reset: false });
+    writeFileSync(join(path, 'wip.txt'), 'uncommitted\n');
+    run(clone, 'worktree', 'lock', path);
+
+    await expect(git.removeWorktree(path)).rejects.toThrow();
+    expect(existsSync(join(path, 'wip.txt'))).toBe(true);
+
+    run(clone, 'worktree', 'unlock', path);
+    await git.removeWorktree(path);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('fetches a branch into its remote-tracking ref in a single-branch clone', async () => {
+    run(clone, 'push', 'origin', 'origin/main:refs/heads/feature');
+    const single = join(base, 'single');
+    run(base, 'clone', '--single-branch', '--branch', 'main', join(base, 'remote.git'), single);
+    await new Git(spawnRunner, single).fetch('feature');
+    expect(run(single, 'rev-parse', '--verify', 'origin/feature')).toMatch(/^[0-9a-f]{40}/);
+  });
+
+  it('reports tracked files and excludes a pattern locally, once', async () => {
+    const path = join(base, 'worktrees', 'issue-5');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-5', startPoint: 'origin/main', reset: false });
+    expect(await git.isTracked(path, 'README.md')).toBe(true);
+    expect(await git.isTracked(path, '.ovd-task.md')).toBe(false);
+
+    await git.excludeLocally(path, '/.ovd-task.md');
+    await git.excludeLocally(path, '/.ovd-task.md');
+    const exclude = readFileSync(join(clone, '.git', 'info', 'exclude'), 'utf8');
+    expect(exclude.split('\n').filter((line) => line === '/.ovd-task.md')).toHaveLength(1);
+
+    writeFileSync(join(path, '.ovd-task.md'), 'task\n');
+    expect(await git.commitAll(path, 'nothing to commit')).toBe(false);
+    rmSync(join(path, '.ovd-task.md'));
+    await git.removeWorktree(path);
+  });
+
+  it('reads owner/name from remote URLs', () => {
+    expect(parseRepoSlug('https://github.com/acme/app.git\n')).toBe('acme/app');
+    expect(parseRepoSlug('git@github.com:acme/app.git')).toBe('acme/app');
+    expect(parseRepoSlug('ssh://git@github.com/acme/my.app/')).toBe('acme/my.app');
+    expect(parseRepoSlug('remote')).toBeUndefined();
   });
 
   it('finds the repository root', async () => {

@@ -86,10 +86,51 @@ describe('GitHub client', () => {
   it('passes a pull request query to gh', async () => {
     const { runner, calls } = fakeRunner(() => ({ stdout: '[]' }));
     await new GitHub(runner).listPullRequests('acme/app', 50, { author: 'alice', labels: ['a', 'b'], base: 'main' });
-    expect(calls[0]?.args.slice(0, 16)).toEqual([
+    expect(calls[0]?.args).toEqual([
       'pr', 'list', '--repo', 'acme/app', '--state', 'open', '--limit', '50',
       '--author', 'alice', '--label', 'a', '--label', 'b', '--base', 'main',
+      '--json',
+      'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,url,isCrossRepository,latestReviews',
     ]);
+  });
+
+  it('follows pagination of review threads and of the comments in a thread', async () => {
+    const comment = (body: string) => ({ author: { login: 'r' }, body });
+    const threadPage = (nodes: object[], endCursor?: string) => ({
+      data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: endCursor !== undefined, endCursor }, nodes } } } },
+    });
+    const { runner, calls } = fakeRunner((spec) => {
+      if (spec.args[0] !== 'api') {
+        return { stdout: JSON.stringify({ number: 4, title: 'Fix', headRefName: 'fix', baseRefName: 'main', url: 'u' }) };
+      }
+      const variable = (name: string) => spec.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+      if (variable('id') === 'T1') {
+        expect(variable('cursor')).toBe('c-comments');
+        return { stdout: JSON.stringify({ data: { node: { comments: { pageInfo: { hasNextPage: false }, nodes: [comment('second')] } } } }) };
+      }
+      return {
+        stdout: JSON.stringify(
+          variable('cursor') === 'c-threads'
+            ? threadPage([{ id: 'T2', isResolved: false, path: 'b.ts', line: 2, comments: { nodes: [comment('late')] } }])
+            : threadPage(
+                [
+                  { id: 'T0', isResolved: true, path: 'r.ts', line: 1, comments: { pageInfo: { hasNextPage: true, endCursor: 'x' }, nodes: [comment('done')] } },
+                  { id: 'T1', isResolved: false, path: 'a.ts', line: 1, comments: { pageInfo: { hasNextPage: true, endCursor: 'c-comments' }, nodes: [comment('first')] } },
+                ],
+                'c-threads',
+              ),
+        ),
+      };
+    });
+
+    const detail = await new GitHub(runner).getPullRequest('acme/app', 4);
+
+    expect(detail.threads).toEqual([
+      { path: 'a.ts', line: 1, comments: [{ author: 'r', body: 'first' }, { author: 'r', body: 'second' }] },
+      { path: 'b.ts', line: 2, comments: [{ author: 'r', body: 'late' }] },
+    ]);
+    // Two thread pages and one extra comment page; the resolved thread is not expanded.
+    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(3);
   });
 
   it('keeps only unresolved review threads', async () => {

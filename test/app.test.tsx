@@ -5,9 +5,16 @@ import { Deck } from '../src/core/deck.js';
 import type { TaskOutcome } from '../src/core/queue.js';
 import type { GitHubApi, Issue, PullRequest } from '../src/github/types.js';
 import { App } from '../src/tui/App.js';
-import { cleanLine, formatDuration, truncate, windowStart } from '../src/tui/format.js';
+import { cleanLine, formatDuration, pad, truncate, windowStart } from '../src/tui/format.js';
 
-const issue: Issue = { number: 7, title: 'Crash on empty input', body: '', author: 'octo', labels: ['bug'], url: 'u' };
+const issue: Issue = {
+  number: 7,
+  title: 'Crash on \u001b[2Jempty\u0007 input',
+  body: '',
+  author: 'octo',
+  labels: ['bug'],
+  url: 'u',
+};
 const pullRequest = (number: number, labels: string[]): PullRequest => ({
   number,
   title: `Pull ${number}`,
@@ -57,13 +64,16 @@ describe('App', () => {
     const { deck, app, press } = await setup();
     expect(app.lastFrame()).toContain('acme/app');
     expect(app.lastFrame()).toContain('#7');
+    // Escape sequences in GitHub text are stripped rather than sent to the terminal.
     expect(app.lastFrame()).toContain('Crash on empty input');
 
     await press('\r');
     expect(deck.queue.get('issue:7')?.status).toBe('running');
+    await press('\r');
+    expect(app.lastFrame()).toContain('Issue #7 is already running');
 
     await press('3');
-    expect(app.lastFrame()).toContain('Issue #7');
+    expect(app.lastFrame()).toContain('Issue #7: Crash on empty input');
     expect(app.lastFrame()).toContain('agent says hello');
     expect(app.lastFrame()).toContain('running 1/2');
 
@@ -73,6 +83,38 @@ describe('App', () => {
 
     await press('r');
     expect(deck.queue.get('issue:7')).toMatchObject({ status: 'running', attempts: 2 });
+    deck.queue.cancelAll();
+    app.unmount();
+  });
+
+  it('does not rerun an issue that already succeeded when Enter is pressed again', async () => {
+    const { deck, app, press, finish } = await setup();
+    await press('\r');
+    finish({ status: 'succeeded' });
+    await tick();
+    expect(deck.queue.get('issue:7')?.status).toBe('succeeded');
+
+    await press('\r');
+    expect(deck.queue.get('issue:7')).toMatchObject({ status: 'succeeded', attempts: 1 });
+    expect(app.lastFrame()).toContain('already succeeded');
+    app.unmount();
+  });
+
+  it('shows the newest log lines of the next task after a scrolled-back task is removed', async () => {
+    const { deck, app, press, finish } = await setup();
+    await press('\r');
+    deck.queue.get('issue:7')?.logs.push(...Array.from({ length: 200 }, (_, index) => `line ${index}`));
+    finish({ status: 'succeeded' });
+    deck.enqueuePullRequest(pullRequest(1, ['agent']));
+    await press('3');
+    await press('\u001b[5~');
+    await press('\u001b[5~');
+    expect(app.lastFrame()).toContain('scrolled');
+
+    await press('x');
+    expect(deck.queue.get('issue:7')).toBeUndefined();
+    expect(app.lastFrame()).toContain('agent says hello');
+    expect(app.lastFrame()).not.toContain('scrolled');
     deck.queue.cancelAll();
     app.unmount();
   });
@@ -124,6 +166,10 @@ describe('format helpers', () => {
   it('truncates, windows and formats durations', () => {
     expect(truncate('abcdef', 4)).toBe('abc…');
     expect(truncate('abc', 4)).toBe('abc');
+    // Wide and multi-code-point characters are measured in columns and never split.
+    expect(truncate('日本語のタイトル', 7)).toBe('日本語…');
+    expect(truncate('ab👨‍👩‍👧cd', 4)).toBe('ab…');
+    expect(pad('日本', 6)).toBe('日本  ');
     expect(windowStart(0, 100, 10)).toBe(0);
     expect(windowStart(50, 100, 10)).toBe(45);
     expect(windowStart(99, 100, 10)).toBe(90);

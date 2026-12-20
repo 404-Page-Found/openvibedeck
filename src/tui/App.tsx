@@ -142,6 +142,10 @@ export function App({ deck }: { deck: Deck }): ReactNode {
     if (view === 'queue') setLogOffset(0);
   };
 
+  // Removing a task or re-sorting can change the selection without a key press.
+  const selectedKey = selectedTask?.key;
+  useEffect(() => setLogOffset(0), [selectedKey]);
+
   const quit = (): void => {
     setQuitting(true);
     deck.stop();
@@ -154,13 +158,25 @@ export function App({ deck }: { deck: Deck }): ReactNode {
     if (view === 'issues') {
       const issue = issues[cursor];
       if (!issue) return;
-      deck.enqueueIssue(issue);
-      setNotice(`Queued issue #${issue.number} for ${deck.agentId}`);
+      const status = deck.queue.get(issueKey(issue.number))?.status;
+      if (status === 'queued' || status === 'running') {
+        setNotice(`Issue #${issue.number} is already ${status}`);
+      } else if (status === 'succeeded') {
+        setNotice(`Issue #${issue.number} already succeeded; press r in the Queue view to run it again`);
+      } else {
+        deck.enqueueIssue(issue);
+        setNotice(`Queued issue #${issue.number} for ${deck.agentId}`);
+      }
     } else if (view === 'prs') {
       const pr = pullRequests[cursor];
       if (!pr) return;
       if (pr.isFork) {
         setNotice(`PR #${pr.number} comes from a fork and cannot be driven`);
+        return;
+      }
+      const status = deck.queue.get(pullRequestKey(pr.number))?.status;
+      if (status === 'queued' || status === 'running') {
+        setNotice(`PR #${pr.number} is already ${status}`);
         return;
       }
       deck.enqueuePullRequest(pr);
@@ -237,10 +253,10 @@ export function App({ deck }: { deck: Deck }): ReactNode {
           render={(issue) => (
             <>
               {pad(`#${issue.number}`, 7)}
-              {truncate(issue.title, Math.max(10, width - 60))}
+              {truncate(cleanLine(issue.title), Math.max(10, width - 60))}
               <Text color="gray">
-                {'  '}@{issue.author}
-                {issue.labels.length > 0 ? `  [${issue.labels.join(', ')}]` : ''}
+                {'  '}@{cleanLine(issue.author)}
+                {issue.labels.length > 0 ? `  [${cleanLine(issue.labels.join(', '))}]` : ''}
               </Text>
               <QueueBadge task={deck.queue.get(issueKey(issue.number))} />
             </>
@@ -270,9 +286,9 @@ export function App({ deck }: { deck: Deck }): ReactNode {
               {pad(`#${pr.number}`, 7)}
               <Text color={REVIEW_STYLE[pr.reviewState].color}>{pad(REVIEW_STYLE[pr.reviewState].label, 10)}</Text>
               <Text color={CHECK_STYLE[pr.checkStatus].color}>{pad(CHECK_STYLE[pr.checkStatus].label, 9)}</Text>
-              {truncate(pr.title, Math.max(10, width - 75))}
+              {truncate(cleanLine(pr.title), Math.max(10, width - 75))}
               <Text color="gray">
-                {'  '}@{pr.author}
+                {'  '}@{cleanLine(pr.author)}
                 {pr.isDraft ? '  draft' : ''}
                 {pr.isFork ? '  fork' : ''}
               </Text>
@@ -297,7 +313,7 @@ export function App({ deck }: { deck: Deck }): ReactNode {
           <Text color={STATUS_STYLE[selectedTask.status].color} wrap="truncate">
             {selectedTask.cancelRequested && selectedTask.status === 'running' ? 'cancelling' : selectedTask.status}
             {` · ${selectedTask.payload.agentId} · attempt ${selectedTask.attempts}${elapsed}`}
-            {selectedTask.url ? ` · ${selectedTask.url}` : ''}
+            {selectedTask.url ? ` · ${cleanLine(selectedTask.url)}` : ''}
             {logOffset > 0 ? ` · scrolled −${logOffset}` : ''}
           </Text>
           {visible.length === 0 ? (
@@ -324,12 +340,12 @@ export function App({ deck }: { deck: Deck }): ReactNode {
             render={(task) => (
               <>
                 <Text color={STATUS_STYLE[task.status].color}>{STATUS_STYLE[task.status].icon} </Text>
-                {truncate(task.title, leftWidth - 9)}
+                {truncate(cleanLine(task.title), leftWidth - 9)}
               </>
             )}
           />
         </Pane>
-        <Pane title={selectedTask ? selectedTask.title : 'Agent log'} grow>
+        <Pane title={selectedTask ? cleanLine(selectedTask.title) : 'Agent log'} grow>
           {logs}
         </Pane>
       </>
@@ -349,7 +365,7 @@ export function App({ deck }: { deck: Deck }): ReactNode {
         <Text bold color="cyan">
           OpenVibeDeck
         </Text>
-        {`  ${deck.repo}  ·  mode `}
+        {`  ${cleanLine(deck.repo)}  ·  mode `}
         <Text bold color={deck.mode === 'auto' ? 'green' : 'white'}>
           {deck.mode}
         </Text>

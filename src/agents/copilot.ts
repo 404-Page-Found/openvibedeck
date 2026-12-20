@@ -9,6 +9,7 @@ import { settingsOf, type AgentAdapter } from './types.js';
 export const copilot: AgentAdapter = {
   id: 'copilot',
   displayName: 'GitHub Copilot CLI',
+  settingTypes: { allowAllTools: 'boolean', allowTools: 'string[]' },
   buildCommand({ prompt, cwd, settings }) {
     const permissions = settingsOf.boolean(settings, 'allowAllTools', true)
       ? ['--allow-all-tools']
@@ -16,12 +17,12 @@ export const copilot: AgentAdapter = {
     return {
       command: settingsOf.command(settings, 'copilot'),
       args: [
+        ...settingsOf.extraArgs(settings),
         '-p',
         prompt,
         ...permissions,
         '--no-color',
         ...settingsOf.model(settings, '--model'),
-        ...settingsOf.extraArgs(settings),
       ],
       cwd,
     };

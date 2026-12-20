@@ -1,4 +1,5 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runAgent } from '../agents/run.js';
 import type { AgentAdapter, AgentSettings } from '../agents/types.js';
@@ -79,6 +80,7 @@ export class JobRunner {
     await git.push(path, branch);
     let url = await github.findPullRequestForBranch(repo, branch);
     if (url === undefined) {
+      this.checkpoint(context);
       log('Opening pull request…');
       url = await github.createPullRequest(repo, {
         head: branch,
@@ -88,8 +90,8 @@ export class JobRunner {
         draft: config.draftPullRequests,
       });
     }
-    await this.cleanup(path);
-    return { status: 'succeeded', message: `Pull request: ${url}`, url };
+    const note = await this.cleanup(path, context);
+    return { status: 'succeeded', message: `Pull request: ${url}${note}`, url };
   }
 
   private async runPullRequest(payload: JobPayload, context: TaskContext): Promise<TaskOutcome> {
@@ -122,10 +124,10 @@ export class JobRunner {
       log(`Pushing ${ahead} commit(s) to ${pr.headRef}…`);
       await git.push(path, pr.headRef);
     }
-    await this.cleanup(path);
+    const note = await this.cleanup(path, context);
     return {
       status: 'succeeded',
-      message: ahead > 0 ? `Pushed ${ahead} commit(s) to ${pr.headRef}` : 'No changes were needed',
+      message: `${ahead > 0 ? `Pushed ${ahead} commit(s) to ${pr.headRef}` : 'No changes were needed'}${note}`,
       url: pr.url,
     };
   }
@@ -143,17 +145,34 @@ export class JobRunner {
     const taskFile = join(path, TASK_FILE);
 
     this.checkpoint(context);
-    await writeFile(taskFile, task, 'utf8');
-    context.log(`Running ${adapter.displayName}…`);
+    // A worktree is created by git, so an untracked task file can only be a
+    // leftover of an earlier run. A tracked one belongs to the repository and
+    // must not be overwritten, deleted, or have that deletion committed.
+    const tracked = await this.locked(async () => {
+      if (await this.deps.git.isTracked(path, TASK_FILE)) return true;
+      // Ignored locally so that an agent running `git add -A` cannot commit it.
+      await this.deps.git.excludeLocally(path, `/${TASK_FILE}`);
+      return false;
+    });
+    if (tracked) {
+      return {
+        status: 'failed',
+        message: `The repository tracks a file named ${TASK_FILE}, which ovd reserves for its task file`,
+      };
+    }
+    const scratchDir = await mkdtemp(join(tmpdir(), 'ovd-run-'));
     let result;
     try {
+      await writeFile(taskFile, task, 'utf8');
+      context.log(`Running ${adapter.displayName}…`);
       result = await runAgent(
         adapter,
-        { prompt: AGENT_INSTRUCTION, cwd: path, settings },
+        { prompt: AGENT_INSTRUCTION, cwd: path, settings, scratchDir },
         { runner: this.deps.runner, signal: context.signal, onOutput: context.log },
       );
     } finally {
       await rm(taskFile, { force: true });
+      await rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
     }
     if (result.status === 'cancelled') return { status: 'cancelled', message: result.message };
     if (result.status === 'failure') return { status: 'failed', message: result.message };
@@ -174,9 +193,16 @@ export class JobRunner {
     });
   }
 
-  private async cleanup(path: string): Promise<void> {
-    if (this.deps.config.keepWorktrees) return;
-    await this.locked(() => this.deps.git.removeWorktree(path)).catch(() => undefined);
+  /** Removes the worktree; returns a note for the outcome message when that fails. */
+  private async cleanup(path: string, context: TaskContext): Promise<string> {
+    if (this.deps.config.keepWorktrees) return '';
+    try {
+      await this.locked(() => this.deps.git.removeWorktree(path));
+      return '';
+    } catch (error) {
+      context.log(`Could not remove the worktree ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      return ` (the worktree ${path} could not be removed; delete it manually)`;
+    }
   }
 
   private checkpoint(context: TaskContext): void {

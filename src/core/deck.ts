@@ -38,6 +38,7 @@ export class Deck extends EventEmitter {
   private readonly now: () => number;
   private readonly driveRecords = new Map<number, DriveRecord>();
   private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
 
   constructor(options: DeckOptions) {
     super();
@@ -49,17 +50,18 @@ export class Deck extends EventEmitter {
     this.queue = new TaskQueue<JobPayload>({
       concurrency: options.config.concurrency,
       now: this.now,
-      run: async (task, context) => {
-        const outcome = await options.runJob(task.payload, context);
-        if (task.payload.kind === 'pr' && outcome.status !== 'cancelled') {
-          const previous = this.driveRecords.get(task.payload.number);
-          this.driveRecords.set(task.payload.number, {
-            drivenAt: this.now(),
-            attempts: (previous?.attempts ?? 0) + 1,
-          });
-        }
-        return outcome;
-      },
+      run: (task, context) => options.runJob(task.payload, context),
+    });
+    // Every finished PR task is recorded, including cancelled ones (even those
+    // cancelled while waiting), so auto mode does not immediately re-queue them.
+    this.queue.on('settled', (task: Task<JobPayload>) => {
+      if (task.payload.kind !== 'pr') return;
+      const finishedAt = task.finishedAt ?? this.now();
+      this.driveRecords.set(task.payload.number, {
+        drivenAt: finishedAt,
+        feedbackSeenAt: task.startedAt ?? finishedAt,
+        attempts: (this.driveRecords.get(task.payload.number)?.attempts ?? 0) + 1,
+      });
     });
     this.queue.on('change', () => this.emit('change'));
   }
@@ -76,6 +78,8 @@ export class Deck extends EventEmitter {
 
   /** Starts polling GitHub. */
   start(): void {
+    this.stopped = false;
+    if (this.timer) clearInterval(this.timer);
     void this.refresh();
     this.timer = setInterval(
       () => void this.refresh(),
@@ -84,7 +88,9 @@ export class Deck extends EventEmitter {
     this.timer.unref();
   }
 
+  /** Stops polling. A refresh that is still in flight no longer queues anything. */
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }
@@ -110,7 +116,7 @@ export class Deck extends EventEmitter {
       this.pullRequests = [...merged.values()].sort((a, b) => b.number - a.number);
       this.error = undefined;
       this.lastRefreshAt = this.now();
-      if (this.mode === 'auto') this.autoEnqueue(startedAt);
+      if (this.mode === 'auto' && !this.stopped) this.autoEnqueue(startedAt);
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {

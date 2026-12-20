@@ -109,6 +109,56 @@ describe('Deck', () => {
     expect(ran).toHaveLength(2);
   });
 
+  it('auto mode re-drives a PR for a review submitted while the agent was running', async () => {
+    const { deck, ran, state } = setup(autoConfig, [pr(1)]);
+    const options = (deck as unknown as { options: DeckOptions }).options;
+    options.runJob = async (payload) => {
+      ran.push(payload);
+      state.clock += 5000;
+      return { status: 'succeeded' };
+    };
+    await deck.refresh();
+    await deck.queue.idle();
+    expect(ran).toHaveLength(1);
+
+    // Started at 1000, finished at 6000; the review arrived in between.
+    state.clock = 7000;
+    state.pullRequests = [pr(1, { latestReviewAt: new Date(3000).toISOString() })];
+    await deck.refresh();
+    await deck.queue.idle();
+    expect(ran).toHaveLength(2);
+  });
+
+  it('auto mode does not queue a cancelled PR straight back', async () => {
+    const { deck, ran, state } = setup({ ...autoConfig, concurrency: 1 }, [pr(1), pr(2)]);
+    const options = (deck as unknown as { options: DeckOptions }).options;
+    options.runJob = (payload, { signal }) =>
+      new Promise((resolve) => {
+        ran.push(payload);
+        signal.addEventListener('abort', () => resolve({ status: 'cancelled' }));
+      });
+    await deck.refresh();
+    deck.queue.cancelAll(); // PR 2 while running, PR 1 while still waiting
+    await deck.queue.idle();
+    expect(ran).toHaveLength(1);
+
+    state.clock = 2000;
+    await deck.refresh();
+    await deck.queue.idle();
+    expect(ran).toHaveLength(1);
+    expect(deck.queue.list().map((task) => task.status)).toEqual(['cancelled', 'cancelled']);
+  });
+
+  it('a refresh still in flight when the deck is stopped queues nothing', async () => {
+    const { deck, ran } = setup(autoConfig, [pr(1)]);
+    const refreshing = deck.refresh();
+    deck.stop();
+    await refreshing;
+    await deck.queue.idle();
+    expect(ran).toEqual([]);
+    expect(deck.pullRequests).toHaveLength(1);
+  });
+
   it('switching to auto mode refreshes and queues matching PRs', async () => {
     const { deck, ran } = setup({ ...autoConfig, mode: 'manual' }, [pr(1)]);
     deck.setMode('auto');
@@ -162,10 +212,11 @@ describe('shouldAutoDrive', () => {
   });
 
   it('re-drives only for a newer review or failing checks, within the attempt limit', () => {
-    const record = { drivenAt: Date.parse('2026-01-02T00:00:00Z'), attempts: 1 };
+    const at = Date.parse('2026-01-02T00:00:00Z');
+    const record = { drivenAt: at + 60_000, feedbackSeenAt: at, attempts: 1 };
     expect(shouldAutoDrive(pr(1), record, 3)).toBe(false);
     expect(shouldAutoDrive(pr(1, { latestReviewAt: '2026-01-01T00:00:00Z' }), record, 3)).toBe(false);
-    expect(shouldAutoDrive(pr(1, { latestReviewAt: '2026-01-03T00:00:00Z' }), record, 3)).toBe(true);
+    expect(shouldAutoDrive(pr(1, { latestReviewAt: '2026-01-02T00:00:30Z' }), record, 3)).toBe(true);
     expect(shouldAutoDrive(pr(1, { checkStatus: 'failing' }), record, 3)).toBe(true);
     expect(shouldAutoDrive(pr(1, { checkStatus: 'failing' }), { ...record, attempts: 3 }, 3)).toBe(false);
   });

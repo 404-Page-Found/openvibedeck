@@ -8,6 +8,7 @@ import { settingsOf, type AgentAdapter } from './types.js';
 export const cline: AgentAdapter = {
   id: 'cline',
   displayName: 'Cline',
+  settingTypes: { autoApprove: 'boolean', provider: 'string' },
   buildCommand({ prompt, cwd, settings }) {
     const provider = settingsOf.string(settings, 'provider');
     return {

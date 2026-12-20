@@ -41,6 +41,9 @@ export interface TaskQueueOptions<P> {
 const isFinished = (status: TaskStatus): boolean =>
   status === 'succeeded' || status === 'failed' || status === 'cancelled';
 
+const normalizeLimit = (limit: number): number | undefined =>
+  Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : undefined;
+
 /**
  * FIFO queue that runs at most `concurrency` tasks at once.
  * Emits `change` whenever any task or the queue itself changes, and
@@ -57,7 +60,7 @@ export class TaskQueue<P> extends EventEmitter {
 
   constructor(options: TaskQueueOptions<P>) {
     super();
-    this.limit = Math.max(1, Math.floor(options.concurrency));
+    this.limit = normalizeLimit(options.concurrency) ?? 1;
     this.run = options.run;
     this.maxLogLines = options.maxLogLines ?? 5000;
     this.now = options.now ?? Date.now;
@@ -162,8 +165,11 @@ export class TaskQueue<P> extends EventEmitter {
     return true;
   }
 
+  /** Changes the limit; a value that is not a finite number is ignored. */
   setConcurrency(limit: number): void {
-    this.limit = Math.max(1, Math.floor(limit));
+    const next = normalizeLimit(limit);
+    if (next === undefined) return;
+    this.limit = next;
     this.changed();
     this.pump();
   }

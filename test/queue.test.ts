@@ -8,7 +8,7 @@ interface Deferred {
 }
 
 /** A queue whose tasks stay running until the test settles them. */
-function controlledQueue(concurrency: number) {
+function controlledQueue(concurrency: number, settleOnAbort = true) {
   const started: string[] = [];
   const pending = new Map<string, Deferred>();
   const queue = new TaskQueue<null>({
@@ -17,7 +17,7 @@ function controlledQueue(concurrency: number) {
       new Promise<TaskOutcome>((resolve, reject) => {
         started.push(task.key);
         pending.set(task.key, { resolve, reject, signal });
-        signal.addEventListener('abort', () => resolve({ status: 'cancelled' }));
+        if (settleOnAbort) signal.addEventListener('abort', () => resolve({ status: 'cancelled' }));
       }),
   });
   const add = (key: string) => queue.add({ key, title: key, payload: null });
@@ -111,14 +111,28 @@ describe('TaskQueue', () => {
   });
 
   it('reports a failure when the runner fails after a cancel request as cancelled', async () => {
-    const { queue, pending, add } = controlledQueue(1);
+    const { queue, pending, add } = controlledQueue(1, false);
     add('a');
     await flush();
-    const deferred = pending.get('a');
     queue.cancel('a');
-    deferred?.resolve({ status: 'failed', message: 'killed' });
     await flush();
-    expect(queue.get('a')?.status).toBe('cancelled');
+    expect(queue.get('a')?.status).toBe('running');
+
+    pending.get('a')?.resolve({ status: 'failed', message: 'killed' });
+    await flush();
+    expect(queue.get('a')).toMatchObject({ status: 'cancelled', message: 'killed' });
+  });
+
+  it('never accepts a concurrency limit that is not a finite number', async () => {
+    const { queue, started, add } = controlledQueue(Number.NaN);
+    expect(queue.concurrency).toBe(1);
+    queue.setConcurrency(Number.POSITIVE_INFINITY);
+    queue.setConcurrency(Number.NaN);
+    expect(queue.concurrency).toBe(1);
+    add('a');
+    add('b');
+    await flush();
+    expect(started).toEqual(['a']);
   });
 
   it('turns a thrown error into a failed task and keeps going', async () => {
