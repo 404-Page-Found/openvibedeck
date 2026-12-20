@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to release"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      TAG_INPUT: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate version
+        run: |
+          set -euo pipefail
+          version="${TAG_INPUT#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG_INPUT' is not a release version (expected e.g. 2026.12.21 or v2026.12.21)"
+            exit 1
+          fi
+          package_version="$(jq -r .version package.json)"
+          if [[ "$package_version" != "$version" ]]; then
+            echo "::error::package.json is $package_version; bump it to $version and merge to main before releasing"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck, test and build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      # Trusted publishing (OIDC) needs npm >= 11.5.1; Node 22 bundles an older npm.
+      - name: Upgrade npm for trusted publishing
+        run: npm install -g npm@12.2.0 --ignore-scripts
+
+      # Skips an already-published version so a rerun after a partial failure can finish.
+      - name: Publish to npm (OIDC trusted publishing)
+        run: |
+          if npm view "openvibedeck@$VERSION" version >/dev/null 2>&1; then
+            echo "openvibedeck@$VERSION is already published; skipping"
+          else
+            npm publish --provenance --access public
+          fi
+
+      - name: Create and push tag
+        run: |
+          set -euo pipefail
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || status=$?
+          if [[ $status -eq 0 ]]; then
+            git fetch --quiet origin "refs/tags/$TAG:refs/tags/$TAG"
+            if [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::$TAG already exists on a different commit"
+              exit 1
+            fi
+            echo "$TAG already points at this commit; skipping"
+            exit 0
+          fi
+          if [[ $status -ne 2 ]]; then
+            echo "::error::Could not query remote tags"
+            exit "$status"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+
+      - name: Create GitHub Release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping"
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes install.sh install.ps1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
