@@ -1,9 +1,11 @@
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { issueKey, pullRequestKey, type Deck } from '../core/deck.js';
 import type { JobPayload } from '../core/jobs.js';
 import type { Task, TaskStatus } from '../core/queue.js';
 import type { CheckStatus, Issue, PullRequest, ReviewState } from '../github/types.js';
+import { spawnRunner } from '../util/exec.js';
+import { openInBrowser } from '../util/open.js';
 import { cleanLine, formatDuration, pad, truncate, windowStart } from './format.js';
 
 type View = 'issues' | 'prs' | 'queue';
@@ -105,7 +107,13 @@ function QueueBadge({ task }: { task: Task<JobPayload> | undefined }): ReactNode
   );
 }
 
-export function App({ deck }: { deck: Deck }): ReactNode {
+export function App({
+  deck,
+  openUrl = (url) => openInBrowser(spawnRunner, url),
+}: {
+  deck: Deck;
+  openUrl?: (url: string) => Promise<void>;
+}): ReactNode {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
   useDeckUpdates(deck);
@@ -116,6 +124,7 @@ export function App({ deck }: { deck: Deck }): ReactNode {
   const [logOffset, setLogOffset] = useState(0);
   const [notice, setNotice] = useState('');
   const [quitting, setQuitting] = useState(false);
+  const latestOpen = useRef(0);
 
   const issues = deck.issues;
   const pullRequests = showAllPullRequests ? deck.pullRequests : deck.filteredPullRequests();
@@ -212,6 +221,17 @@ export function App({ deck }: { deck: Deck }): ReactNode {
     if (input === '+' || input === '=') return deck.queue.setConcurrency(deck.queue.concurrency + 1);
     if (input === '-' || input === '_') return deck.queue.setConcurrency(deck.queue.concurrency - 1);
     if (input === 'v' && view === 'prs') return setShowAllPullRequests((value) => !value);
+    if (input === 'o' && view !== 'queue') {
+      const url = view === 'issues' ? issues[cursor]?.url : pullRequests[cursor]?.url;
+      if (!url) return;
+      const label = cleanLine(url);
+      const request = ++latestOpen.current;
+      openUrl(url).then(
+        () => request === latestOpen.current && setNotice(`Opened ${label} in the browser`),
+        () => request === latestOpen.current && setNotice(`Could not open ${label} in the browser`),
+      );
+      return;
+    }
 
     if (view !== 'queue' || !selectedTask) return;
     const maxOffset = Math.max(0, selectedTask.logs.length - logHeight);
@@ -356,8 +376,8 @@ export function App({ deck }: { deck: Deck }): ReactNode {
     view === 'queue'
       ? '↑↓ select · c cancel · r retry · x remove · PgUp/PgDn scroll log'
       : view === 'prs'
-        ? '↑↓ select · Enter add to queue · v all/filtered'
-        : '↑↓ select · Enter start';
+        ? '↑↓ select · Enter add to queue · o open · v all/filtered'
+        : '↑↓ select · Enter start · o open';
 
   return (
     <Box flexDirection="column" width={width}>
