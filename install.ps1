@@ -1,3 +1,4 @@
+& {
 $ErrorActionPreference = 'Stop'
 
 # Install the ovd CLI from npm.
@@ -29,3 +30,4 @@ Write-Host "Installing $Package@$Version..."
 npm install -g "$Package@$Version"
 if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
 Write-Host 'Done. Run "ovd doctor" inside a repository clone to verify your setup.'
+}

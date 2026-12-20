@@ -32,7 +32,7 @@ curl -fsSL https://github.com/404-Page-Found/openvibedeck/releases/latest/downlo
 irm https://github.com/404-Page-Found/openvibedeck/releases/latest/download/install.ps1 | iex
 ```
 
-Or with npm directly: `npm install -g openvibedeck`. Set `OVD_VERSION` to pin a version.
+Or with npm directly: `npm install -g openvibedeck` (pin with `npm install -g openvibedeck@<version>`). `OVD_VERSION` only applies to the installer scripts; to pin them, run `export OVD_VERSION=<version>` before piping, since a prefix on `curl` does not reach `sh`.
 
 To work from source:
 

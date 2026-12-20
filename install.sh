@@ -17,6 +17,7 @@ require() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required but was not found in PATH ($2)"
 }
 
+main() {
 require node "install Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer: https://nodejs.org"
 require npm "install Node.js $MIN_NODE_MAJOR.$MIN_NODE_MINOR or newer: https://nodejs.org"
 require git "https://git-scm.com"
@@ -29,3 +30,6 @@ VERSION="${OVD_VERSION:-latest}"
 printf 'Installing %s@%s...\n' "$PACKAGE" "$VERSION"
 npm install -g "$PACKAGE@$VERSION"
 printf 'Done. Run "ovd doctor" inside a repository clone to verify your setup.\n'
+}
+
+main "$@"
