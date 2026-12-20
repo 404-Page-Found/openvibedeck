@@ -15,7 +15,7 @@ describe('config', () => {
   });
 
   it('falls back to defaults when there is no config file', async () => {
-    const { config, path } = await loadConfig(directory);
+    const { config, path } = await loadConfig(directory, undefined, [], join(directory, 'user'));
     expect(path).toBeUndefined();
     expect(config).toMatchObject({
       defaultAgent: 'claude-code',
