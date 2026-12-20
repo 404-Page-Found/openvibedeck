@@ -108,7 +108,8 @@ listed but cannot be driven.
 
 Copy [`ovd.config.example.yaml`](ovd.config.example.yaml) to `ovd.config.yaml` in the
 repository you run `ovd` from (or pass `--config`); it is looked up in the current
-directory and then in the repository root. Every key is optional. Unknown keys and
+directory and then in the repository root. If neither exists, `~/.ovd/ovd.config.yaml` is used
+as a user-wide config. Every key is optional. Unknown keys and
 wrongly typed values are rejected everywhere, including under `agents.<id>`, where each
 agent accepts only the common keys and its own extra settings listed below.
 

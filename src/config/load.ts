@@ -15,17 +15,18 @@ export interface LoadedConfig {
 
 /**
  * Loads `explicitPath` (relative to `directory`), or the first config file found
- * in `directory` and then in `fallbackDirectories` (such as the repository
- * root), or defaults.
+ * in `directory`, then `fallbackDirectories` (such as the repository root), then
+ * `userDirectory` (~/.ovd), or defaults.
  */
 export async function loadConfig(
   directory: string,
   explicitPath?: string,
   fallbackDirectories: string[] = [],
+  userDirectory = join(homedir(), '.ovd'),
 ): Promise<LoadedConfig> {
   const path = explicitPath
     ? resolve(directory, explicitPath)
-    : [directory, ...fallbackDirectories]
+    : [directory, ...fallbackDirectories, userDirectory]
         .flatMap((candidate) => CONFIG_FILE_NAMES.map((name) => join(candidate, name)))
         .find((candidate) => existsSync(candidate));
   if (path === undefined) return { config: parseConfig({}) };
