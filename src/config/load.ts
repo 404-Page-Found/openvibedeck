@@ -42,7 +42,7 @@ export async function loadConfig(
 /** A relative `worktreeDir` is relative to the config file, not to where ovd is started. */
 function anchorWorktreeDir(config: Config, configDir: string): Config {
   const dir = config.worktreeDir;
-  if (dir === undefined || /^~(?=$|[\\/])/.test(dir) || isAbsolute(dir)) return config;
+  if (!dir || /^~(?=$|[\\/])/.test(dir) || isAbsolute(dir)) return config;
   return { ...config, worktreeDir: resolve(configDir, dir) };
 }
 

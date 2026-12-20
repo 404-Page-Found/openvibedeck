@@ -33,6 +33,13 @@ describe('config', () => {
     expect(config.worktreeDir).toBe(join(directory, 'work', 'trees'));
   });
 
+  it('keeps an empty worktreeDir unset so the default root is used', async () => {
+    writeFileSync(join(directory, 'ovd.config.yaml'), "worktreeDir: ''\n");
+    const { config } = await loadConfig(directory);
+    expect(config.worktreeDir).toBe('');
+    expect(resolveWorktreeRoot(config, 'acme/app', directory)).toBe(join(directory, '.ovd', 'worktrees', 'acme', 'app'));
+  });
+
   it('rejects an empty value for a typed agent setting', () => {
     expect(() => parseConfig({ agents: { 'claude-code': { permissionMode: '' } } })).toThrow(/permissionMode/);
   });
