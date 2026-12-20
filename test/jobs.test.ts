@@ -146,7 +146,7 @@ describe('JobRunner: issue to pull request', () => {
     expect(agent.calls[0]?.args.slice(0, 2)).toEqual(['-p', AGENT_INSTRUCTION]);
     expect(agent.calls[0]?.args).toContain('opus');
     expect(taskFileSeenByAgent).toContain('Crash on empty input');
-    expect(taskFileSeenByAgent).toContain('> It crashes.');
+    expect(taskFileSeenByAgent).toContain('```text\nIt crashes.\n```');
     expect(logs).toContain('✓ Fixed it');
   });
 
@@ -264,8 +264,8 @@ describe('JobRunner: driving a pull request', () => {
     ]);
     expect(task).toContain('unit tests (https://ci.test/1)');
     expect(task).toContain('src/parser.ts:10');
-    expect(task).toContain('> Null check here.');
-    expect(task).toContain('> Please handle null.');
+    expect(task).toContain('```text\nNull check here.\n```');
+    expect(task).toContain('```text\nPlease handle null.\n```');
   });
 
   it('succeeds without pushing when nothing needed to change', async () => {

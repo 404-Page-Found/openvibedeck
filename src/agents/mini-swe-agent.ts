@@ -24,6 +24,7 @@ export const miniSweAgent: AgentAdapter = {
     return {
       command: settingsOf.command(settings, 'mini'),
       args: [
+        ...settingsOf.extraArgs(settings),
         '--task',
         prompt,
         '--yolo',
@@ -31,7 +32,6 @@ export const miniSweAgent: AgentAdapter = {
         ...(trajectory ? ['--output', trajectory] : []),
         ...settingsOf.model(settings, '--model'),
         ...(config ? ['--config', config] : []),
-        ...settingsOf.extraArgs(settings),
       ],
       cwd,
     };

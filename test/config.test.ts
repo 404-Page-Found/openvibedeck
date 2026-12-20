@@ -27,6 +27,16 @@ describe('config', () => {
     expect(config.filters.pullRequests).toMatchObject({ labels: [], includeDrafts: false });
   });
 
+  it('resolves a relative worktreeDir against the config file, not the working directory', async () => {
+    writeFileSync(join(directory, 'ovd.config.yaml'), 'worktreeDir: work/trees\n');
+    const { config } = await loadConfig(directory);
+    expect(config.worktreeDir).toBe(join(directory, 'work', 'trees'));
+  });
+
+  it('rejects an empty value for a typed agent setting', () => {
+    expect(() => parseConfig({ agents: { 'claude-code': { permissionMode: '' } } })).toThrow(/permissionMode/);
+  });
+
   it('reads filters, concurrency and per-agent settings from YAML', async () => {
     writeFileSync(
       join(directory, 'ovd.config.yaml'),

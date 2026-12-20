@@ -145,6 +145,10 @@ describe('adapter command construction', () => {
     ]);
   });
 
+  it('mini-swe-agent: extra arguments go before the prompt, as the README documents', () => {
+    expect(build(miniSweAgent, { extraArgs: ['--verbose'] }).args.slice(0, 3)).toEqual(['--verbose', '--task', PROMPT]);
+  });
+
   it('never falls back to a permissive default for a wrongly typed setting', () => {
     const bad = (settings: object) => settings as unknown as AgentSettings;
     expect(() => build(copilot, bad({ allowAllTools: 'false' }))).toThrow(/allowAllTools/);

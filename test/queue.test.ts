@@ -135,6 +135,12 @@ describe('TaskQueue', () => {
     expect(started).toEqual(['a']);
   });
 
+  it('clamps a runtime concurrency increase to the configured maximum', () => {
+    const { queue } = controlledQueue(1);
+    queue.setConcurrency(1000);
+    expect(queue.concurrency).toBe(32);
+  });
+
   it('turns a thrown error into a failed task and keeps going', async () => {
     const { queue, pending, started, add } = controlledQueue(1);
     add('a');

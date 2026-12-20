@@ -116,6 +116,7 @@ export async function runAgent(
       };
     }
     const problem = await adapter.verify?.(context);
+    if (signal?.aborted) return { status: 'cancelled', exitCode: result.code, message: 'Cancelled' };
     if (problem !== undefined) {
       return { status: 'failure', exitCode: result.code, message: `${adapter.displayName} ${problem}` };
     }

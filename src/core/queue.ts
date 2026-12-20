@@ -41,8 +41,11 @@ export interface TaskQueueOptions<P> {
 const isFinished = (status: TaskStatus): boolean =>
   status === 'succeeded' || status === 'failed' || status === 'cancelled';
 
+/** Matches the upper bound of `concurrency` in the config schema. */
+const MAX_CONCURRENCY = 32;
+
 const normalizeLimit = (limit: number): number | undefined =>
-  Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : undefined;
+  Number.isFinite(limit) ? Math.min(MAX_CONCURRENCY, Math.max(1, Math.floor(limit))) : undefined;
 
 /**
  * FIFO queue that runs at most `concurrency` tasks at once.

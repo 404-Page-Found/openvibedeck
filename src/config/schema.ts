@@ -14,7 +14,7 @@ const agentSettingsSchema = z.looseObject({
 const COMMON_AGENT_SETTINGS = new Set(['command', 'model', 'extraArgs', 'env']);
 
 const SETTING_SCHEMAS: Record<SettingType, z.ZodType> = {
-  string: z.string(),
+  string: z.string().min(1),
   boolean: z.boolean(),
   'string[]': z.array(z.string()),
 };

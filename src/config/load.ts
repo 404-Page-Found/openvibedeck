@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { parseConfig, type Config } from './schema.js';
 
@@ -36,7 +36,14 @@ export async function loadConfig(
   } catch (error) {
     throw new Error(`Could not parse ${path}: ${(error as Error).message}`);
   }
-  return { config: parseConfig(raw), path };
+  return { config: anchorWorktreeDir(parseConfig(raw), dirname(path)), path };
+}
+
+/** A relative `worktreeDir` is relative to the config file, not to where ovd is started. */
+function anchorWorktreeDir(config: Config, configDir: string): Config {
+  const dir = config.worktreeDir;
+  if (dir === undefined || /^~(?=$|[\\/])/.test(dir) || isAbsolute(dir)) return config;
+  return { ...config, worktreeDir: resolve(configDir, dir) };
 }
 
 export function resolveWorktreeRoot(config: Config, repo: string, home = homedir()): string {

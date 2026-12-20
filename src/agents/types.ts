@@ -85,6 +85,7 @@ export const settingsOf = {
     typeof settings.model === 'string' && settings.model !== '' ? [flag, settings.model] : [],
   extraArgs: (settings: AgentSettings): string[] => stringArray(settings.extraArgs, 'extraArgs'),
   string: (settings: AgentSettings, key: string): string | undefined => {
+    // Empty values are rejected by the config schema, so "" never reaches here.
     const value = settings[key];
     return typeof value === 'string' && value !== '' ? value : undefined;
   },
