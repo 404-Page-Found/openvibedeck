@@ -1,0 +1,341 @@
+import { runChecked, type ProcessRunner } from '../util/exec.js';
+import type {
+  CheckInfo,
+  CheckStatus,
+  Comment,
+  GitHubApi,
+  Issue,
+  IssueQuery,
+  NewPullRequest,
+  PullRequest,
+  PullRequestDetail,
+  PullRequestQuery,
+  RepoInfo,
+  ReviewState,
+  ReviewThread,
+} from './types.js';
+
+interface RawActor {
+  login?: string;
+}
+
+interface RawCheck {
+  __typename?: string;
+  name?: string;
+  context?: string;
+  status?: string;
+  conclusion?: string;
+  state?: string;
+  detailsUrl?: string;
+  targetUrl?: string;
+}
+
+interface RawReview {
+  author?: RawActor | null;
+  state?: string;
+  body?: string;
+  submittedAt?: string;
+}
+
+interface RawIssue {
+  number: number;
+  title: string;
+  body?: string;
+  author?: RawActor | null;
+  labels?: { name: string }[];
+  url: string;
+}
+
+interface RawPullRequest extends RawIssue {
+  isDraft?: boolean;
+  reviewDecision?: string;
+  statusCheckRollup?: RawCheck[] | null;
+  headRefName: string;
+  baseRefName: string;
+  headRefOid?: string;
+  isCrossRepository?: boolean;
+  latestReviews?: RawReview[] | null;
+  comments?: { author?: RawActor | null; body?: string }[] | null;
+}
+
+interface RawThreads {
+  data?: {
+    repository?: {
+      pullRequest?: {
+        reviewThreads?: {
+          nodes?: {
+            isResolved?: boolean;
+            path?: string;
+            line?: number | null;
+            comments?: { nodes?: { author?: RawActor | null; body?: string }[] };
+          }[];
+        };
+      };
+    };
+  };
+}
+
+const PR_LIST_FIELDS =
+  'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,url,isCrossRepository,latestReviews';
+
+const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved path line comments(first:30){nodes{author{login} body}}}}}}}`;
+
+const login = (actor?: RawActor | null): string => actor?.login ?? 'unknown';
+
+export function toReviewState(decision: string | undefined): ReviewState {
+  switch (decision) {
+    case 'APPROVED':
+      return 'approved';
+    case 'CHANGES_REQUESTED':
+      return 'changes_requested';
+    case 'REVIEW_REQUIRED':
+      return 'review_required';
+    default:
+      return 'none';
+  }
+}
+
+const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+
+export function toCheckInfo(raw: RawCheck): CheckInfo {
+  if (raw.__typename === 'StatusContext' || raw.state !== undefined) {
+    const state =
+      raw.state === 'SUCCESS'
+        ? 'passing'
+        : raw.state === 'PENDING' || raw.state === 'EXPECTED'
+          ? 'pending'
+          : 'failing';
+    return { name: raw.context ?? raw.name ?? 'status', state, url: raw.targetUrl };
+  }
+  const state =
+    raw.status !== 'COMPLETED'
+      ? 'pending'
+      : PASSING_CONCLUSIONS.has(raw.conclusion ?? '')
+        ? 'passing'
+        : 'failing';
+  return { name: raw.name ?? 'check', state, url: raw.detailsUrl };
+}
+
+export function summarizeChecks(checks: CheckInfo[]): CheckStatus {
+  if (checks.length === 0) return 'none';
+  if (checks.some((check) => check.state === 'failing')) return 'failing';
+  if (checks.some((check) => check.state === 'pending')) return 'pending';
+  return 'passing';
+}
+
+function toIssue(raw: RawIssue): Issue {
+  return {
+    number: raw.number,
+    title: raw.title,
+    body: raw.body ?? '',
+    author: login(raw.author),
+    labels: (raw.labels ?? []).map((label) => label.name),
+    url: raw.url,
+  };
+}
+
+export function toPullRequest(raw: RawPullRequest): PullRequest {
+  const reviewTimes = (raw.latestReviews ?? [])
+    .map((review) => review.submittedAt)
+    .filter((time): time is string => typeof time === 'string')
+    .sort();
+  return {
+    number: raw.number,
+    title: raw.title,
+    author: login(raw.author),
+    labels: (raw.labels ?? []).map((label) => label.name),
+    isDraft: raw.isDraft ?? false,
+    reviewState: toReviewState(raw.reviewDecision),
+    checkStatus: summarizeChecks((raw.statusCheckRollup ?? []).map(toCheckInfo)),
+    headRef: raw.headRefName,
+    baseRef: raw.baseRefName,
+    headSha: raw.headRefOid ?? '',
+    url: raw.url,
+    isFork: raw.isCrossRepository ?? false,
+    latestReviewAt: reviewTimes.at(-1),
+  };
+}
+
+/** GitHub access through the `gh` CLI, which also honours GH_TOKEN / GITHUB_TOKEN. */
+export class GitHub implements GitHubApi {
+  constructor(
+    private readonly runner: ProcessRunner,
+    private readonly cwd?: string,
+  ) {}
+
+  private async gh(args: string[]): Promise<string> {
+    try {
+      return await runChecked(this.runner, { command: 'gh', args, cwd: this.cwd });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error('GitHub CLI (gh) was not found on PATH. Install it from https://cli.github.com');
+      }
+      throw error;
+    }
+  }
+
+  private async json<T>(args: string[]): Promise<T> {
+    return JSON.parse(await this.gh(args)) as T;
+  }
+
+  /** Verifies that a token is in the environment or that `gh` is logged in. */
+  async checkAuth(env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; detail: string }> {
+    const variable = ['GH_TOKEN', 'GITHUB_TOKEN'].find((name) => env[name]);
+    if (variable) return { ok: true, detail: `token from ${variable}` };
+    try {
+      await this.gh(['auth', 'status']);
+      return { ok: true, detail: 'gh auth' };
+    } catch (error) {
+      return { ok: false, detail: (error as Error).message };
+    }
+  }
+
+  /** Resolves a repository (or the one the working directory belongs to). */
+  async repoInfo(repo?: string): Promise<RepoInfo> {
+    const raw = await this.json<{ nameWithOwner: string; defaultBranchRef?: { name?: string } }>([
+      'repo',
+      'view',
+      ...(repo ? [repo] : []),
+      '--json',
+      'nameWithOwner,defaultBranchRef',
+    ]);
+    return { repo: raw.nameWithOwner, defaultBranch: raw.defaultBranchRef?.name ?? 'main' };
+  }
+
+  async listIssues(repo: string, query: IssueQuery): Promise<Issue[]> {
+    const raw = await this.json<RawIssue[]>([
+      'issue',
+      'list',
+      '--repo',
+      repo,
+      '--state',
+      'open',
+      '--limit',
+      String(query.limit),
+      ...query.labels.flatMap((label) => ['--label', label]),
+      ...(query.assignee ? ['--assignee', query.assignee] : []),
+      '--json',
+      'number,title,body,author,labels,url',
+    ]);
+    return raw.map(toIssue);
+  }
+
+  async getIssue(repo: string, number: number): Promise<Issue> {
+    return toIssue(
+      await this.json<RawIssue>([
+        'issue',
+        'view',
+        String(number),
+        '--repo',
+        repo,
+        '--json',
+        'number,title,body,author,labels,url',
+      ]),
+    );
+  }
+
+  async listPullRequests(repo: string, limit: number, query: PullRequestQuery = {}): Promise<PullRequest[]> {
+    const raw = await this.json<RawPullRequest[]>([
+      'pr',
+      'list',
+      '--repo',
+      repo,
+      '--state',
+      'open',
+      '--limit',
+      String(limit),
+      ...(query.author ? ['--author', query.author] : []),
+      ...(query.labels ?? []).flatMap((label) => ['--label', label]),
+      ...(query.base ? ['--base', query.base] : []),
+      '--json',
+      PR_LIST_FIELDS,
+    ]);
+    return raw.map(toPullRequest);
+  }
+
+  async getPullRequest(repo: string, number: number): Promise<PullRequestDetail> {
+    const [owner = '', name = ''] = repo.split('/');
+    const [raw, threads] = await Promise.all([
+      this.json<RawPullRequest>([
+        'pr',
+        'view',
+        String(number),
+        '--repo',
+        repo,
+        '--json',
+        `${PR_LIST_FIELDS},body,comments`,
+      ]),
+      this.json<RawThreads>([
+        'api',
+        'graphql',
+        '-f',
+        `query=${THREADS_QUERY}`,
+        '-f',
+        `owner=${owner}`,
+        '-f',
+        `name=${name}`,
+        '-F',
+        `number=${number}`,
+      ]),
+    ]);
+    const toComment = (comment: { author?: RawActor | null; body?: string }): Comment => ({
+      author: login(comment.author),
+      body: comment.body ?? '',
+    });
+    const reviewThreads: ReviewThread[] = (
+      threads.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []
+    )
+      .filter((thread) => !thread.isResolved)
+      .map((thread) => ({
+        path: thread.path ?? '',
+        line: thread.line ?? undefined,
+        comments: (thread.comments?.nodes ?? []).map(toComment),
+      }));
+    return {
+      ...toPullRequest(raw),
+      body: raw.body ?? '',
+      checks: (raw.statusCheckRollup ?? []).map(toCheckInfo),
+      reviews: (raw.latestReviews ?? []).map((review) => ({
+        ...toComment(review),
+        state: review.state ?? '',
+      })),
+      comments: (raw.comments ?? []).map(toComment),
+      threads: reviewThreads,
+    };
+  }
+
+  async findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined> {
+    const raw = await this.json<{ url: string }[]>([
+      'pr',
+      'list',
+      '--repo',
+      repo,
+      '--head',
+      branch,
+      '--state',
+      'open',
+      '--json',
+      'url',
+    ]);
+    return raw[0]?.url;
+  }
+
+  async createPullRequest(repo: string, pr: NewPullRequest): Promise<string> {
+    const output = await this.gh([
+      'pr',
+      'create',
+      '--repo',
+      repo,
+      '--head',
+      pr.head,
+      '--base',
+      pr.base,
+      '--title',
+      pr.title,
+      '--body',
+      pr.body,
+      ...(pr.draft ? ['--draft'] : []),
+    ]);
+    return output.split(/\r?\n/).at(-1) ?? output;
+  }
+}
