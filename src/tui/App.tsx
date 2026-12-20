@@ -4,6 +4,7 @@ import { issueKey, pullRequestKey, type Deck } from '../core/deck.js';
 import type { JobPayload } from '../core/jobs.js';
 import type { Task, TaskStatus } from '../core/queue.js';
 import type { CheckStatus, Issue, PullRequest, ReviewState } from '../github/types.js';
+import { spawnRunner } from '../util/exec.js';
 import { openInBrowser } from '../util/open.js';
 import { cleanLine, formatDuration, pad, truncate, windowStart } from './format.js';
 
@@ -108,10 +109,10 @@ function QueueBadge({ task }: { task: Task<JobPayload> | undefined }): ReactNode
 
 export function App({
   deck,
-  openUrl = openInBrowser,
+  openUrl = (url) => openInBrowser(spawnRunner, url),
 }: {
   deck: Deck;
-  openUrl?: (url: string) => void;
+  openUrl?: (url: string) => Promise<void>;
 }): ReactNode {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
@@ -222,8 +223,12 @@ export function App({
     if (input === 'o' && view !== 'queue') {
       const url = view === 'issues' ? issues[cursor]?.url : pullRequests[cursor]?.url;
       if (!url) return;
-      openUrl(url);
-      return setNotice(`Opened ${cleanLine(url)} in the browser`);
+      const label = cleanLine(url);
+      openUrl(url).then(
+        () => setNotice(`Opened ${label} in the browser`),
+        () => setNotice(`Could not open ${label} in the browser`),
+      );
+      return;
     }
 
     if (view !== 'queue' || !selectedTask) return;

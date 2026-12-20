@@ -13,7 +13,7 @@ const issue: Issue = {
   body: '',
   author: 'octo',
   labels: ['bug'],
-  url: 'u',
+  url: 'https://github.com/acme/app/issues/7',
 };
 const pullRequest = (number: number, labels: string[]): PullRequest => ({
   number,
@@ -26,13 +26,13 @@ const pullRequest = (number: number, labels: string[]): PullRequest => ({
   headRef: 'b',
   baseRef: 'main',
   headSha: 's',
-  url: 'u',
+  url: `https://github.com/acme/app/pull/${number}`,
   isFork: false,
 });
 
 const tick = (milliseconds = 120) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function setup(openUrl: (url: string) => void = () => undefined) {
+async function setup(openUrl: (url: string) => Promise<void> = async () => undefined) {
   let finish: (outcome: TaskOutcome) => void = () => undefined;
   const deck = new Deck({
     config: parseConfig({ filters: { pullRequests: { labels: ['agent'] } } }),
@@ -139,18 +139,29 @@ describe('App', () => {
 
   it('opens the selected issue or pull request in the browser with o', async () => {
     const opened: string[] = [];
-    const { app, press } = await setup((url) => opened.push(url));
+    const { app, press } = await setup(async (url) => {
+      opened.push(url);
+    });
     await press('o');
-    expect(opened).toEqual(['u']);
-    expect(app.lastFrame()).toContain('Opened u in the browser');
+    expect(opened).toEqual(['https://github.com/acme/app/issues/7']);
+    expect(app.lastFrame()).toContain('Opened https://github.com/acme/app/issues/7 in the browser');
 
     await press('2');
     await press('o');
-    expect(opened).toEqual(['u', 'u']);
+    expect(opened).toEqual(['https://github.com/acme/app/issues/7', 'https://github.com/acme/app/pull/1']);
 
     await press('3');
     await press('o');
-    expect(opened).toEqual(['u', 'u']);
+    expect(opened).toHaveLength(2);
+    app.unmount();
+  });
+
+  it('reports when the browser cannot be opened', async () => {
+    const { app, press } = await setup(async () => {
+      throw new Error('no opener');
+    });
+    await press('o');
+    expect(app.lastFrame()).toContain('Could not open https://github.com/acme/app/issues/7 in the browser');
     app.unmount();
   });
 
