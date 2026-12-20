@@ -22,6 +22,20 @@ drives open pull requests through review, using the coding agent CLI of your cho
 
 ## Install
 
+Install the latest release from npm (checks for Node.js, git and `gh` first):
+
+```sh
+curl -fsSL https://github.com/404-Page-Found/openvibedeck/releases/latest/download/install.sh | sh
+```
+
+```powershell
+irm https://github.com/404-Page-Found/openvibedeck/releases/latest/download/install.ps1 | iex
+```
+
+Or with npm directly: `npm install -g openvibedeck`. Set `OVD_VERSION` to pin a version.
+
+To work from source:
+
 ```sh
 git clone https://github.com/404-Page-Found/openvibedeck.git
 cd openvibedeck
