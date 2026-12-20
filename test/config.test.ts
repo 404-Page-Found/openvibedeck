@@ -15,7 +15,7 @@ describe('config', () => {
   });
 
   it('falls back to defaults when there is no config file', async () => {
-    const { config, path } = await loadConfig(directory);
+    const { config, path } = await loadConfig(directory, undefined, [], join(directory, 'user'));
     expect(path).toBeUndefined();
     expect(config).toMatchObject({
       defaultAgent: 'claude-code',
@@ -107,6 +107,18 @@ describe('config', () => {
 
     writeFileSync(join(nested, 'ovd.config.yml'), 'concurrency: 7\n');
     expect((await loadConfig(nested, undefined, [directory])).config.concurrency).toBe(7);
+  });
+
+  it('uses the user config directory only when no project config exists', async () => {
+    const userDirectory = join(directory, 'user');
+    const project = join(directory, 'project');
+    mkdirSync(userDirectory);
+    mkdirSync(project);
+    writeFileSync(join(userDirectory, 'ovd.config.yaml'), 'concurrency: 3\n');
+    expect((await loadConfig(project, undefined, [], userDirectory)).config.concurrency).toBe(3);
+
+    writeFileSync(join(project, 'ovd.config.yaml'), 'concurrency: 4\n');
+    expect((await loadConfig(project, undefined, [], userDirectory)).config.concurrency).toBe(4);
   });
 
   it('fails clearly for a missing explicit file', async () => {
