@@ -1,5 +1,5 @@
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { issueKey, pullRequestKey, type Deck } from '../core/deck.js';
 import type { JobPayload } from '../core/jobs.js';
 import type { Task, TaskStatus } from '../core/queue.js';
@@ -124,6 +124,7 @@ export function App({
   const [logOffset, setLogOffset] = useState(0);
   const [notice, setNotice] = useState('');
   const [quitting, setQuitting] = useState(false);
+  const latestOpen = useRef(0);
 
   const issues = deck.issues;
   const pullRequests = showAllPullRequests ? deck.pullRequests : deck.filteredPullRequests();
@@ -224,9 +225,10 @@ export function App({
       const url = view === 'issues' ? issues[cursor]?.url : pullRequests[cursor]?.url;
       if (!url) return;
       const label = cleanLine(url);
+      const request = ++latestOpen.current;
       openUrl(url).then(
-        () => setNotice(`Opened ${label} in the browser`),
-        () => setNotice(`Could not open ${label} in the browser`),
+        () => request === latestOpen.current && setNotice(`Opened ${label} in the browser`),
+        () => request === latestOpen.current && setNotice(`Could not open ${label} in the browser`),
       );
       return;
     }

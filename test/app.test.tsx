@@ -165,6 +165,24 @@ describe('App', () => {
     app.unmount();
   });
 
+  it('ignores a slow earlier open result once a newer o press has been made', async () => {
+    let finishFirst: () => void = () => undefined;
+    let calls = 0;
+    const { app, press } = await setup(async () => {
+      calls += 1;
+      if (calls === 1) await new Promise<void>((resolve) => (finishFirst = resolve));
+    });
+    await press('o');
+    await press('2');
+    await press('o');
+    expect(app.lastFrame()).toContain('Opened https://github.com/acme/app/pull/1 in the browser');
+    finishFirst();
+    await tick();
+    expect(app.lastFrame()).toContain('Opened https://github.com/acme/app/pull/1 in the browser');
+    expect(app.lastFrame()).not.toContain('Opened https://github.com/acme/app/issues/7');
+    app.unmount();
+  });
+
   it('changes mode, agent and concurrency from the keyboard', async () => {
     const { deck, app, press } = await setup();
     await press('a');
