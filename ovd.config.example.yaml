@@ -1,0 +1,83 @@
+# OpenVibeDeck configuration. Copy to ovd.config.yaml in the repository you run ovd from.
+# Every key is optional; the values below are the defaults unless noted.
+# Never put tokens in this file (including under agents.<id>.env): ovd authenticates through
+# `gh` or GH_TOKEN / GITHUB_TOKEN.
+
+# Target repository. Defaults to the repository of the current directory.
+# repo: owner/name
+
+# Agent used for new tasks: claude-code, codex, copilot, cline, opencode, pi, mini-swe-agent
+defaultAgent: claude-code
+
+# Maximum number of issues and PRs processed in parallel.
+concurrency: 2
+
+# PR driving mode.
+#   manual: browse the filtered PR list and add PRs to the queue yourself.
+#   auto:   PRs matching filters.pullRequests are queued automatically; fork PRs are skipped, and a
+#           PR is queued again only for a new review or failing checks (see maxAutoAttempts).
+mode: manual
+
+# How often issues and PRs are reloaded from GitHub.
+pollIntervalSeconds: 60
+
+# Auto mode: how many times one PR may be driven per session (cancelled runs count).
+maxAutoAttempts: 3
+
+# Maximum number of issues / PRs fetched per refresh.
+listLimit: 100
+
+# Where worktrees are created (<owner>/<repo> is added below it).
+# worktreeDir: ~/.ovd/worktrees
+
+# Prefix of the branches ovd creates (ovd/issue-12, ovd/pr-34).
+branchPrefix: ovd/
+
+# Keep worktrees after a successful run. Worktrees of failed runs are always kept.
+keepWorktrees: false
+
+# Open the PRs created from issues as drafts.
+draftPullRequests: false
+
+filters:
+  # Which open PRs are listed (manual mode) or queued (auto mode).
+  # An empty list means "no restriction". All criteria must hold.
+  pullRequests:
+    labels: []          # must have all of these labels
+    anyLabels: []       # must have at least one of these labels
+    excludeLabels: []   # must have none of these labels
+    authors: []         # allowed authors
+    excludeAuthors: []
+    reviewStates: []    # approved | changes_requested | review_required | none
+    checkStatuses: []   # passing | failing | pending | none
+    baseBranches: []
+    includeDrafts: false
+  # Which open issues are listed.
+  issues:
+    labels: []
+    # assignee: "@me"
+
+# Per-agent settings. Every agent accepts: command, model, extraArgs, env. Other keys are
+# checked against what the agent supports; unknown keys and wrong types are rejected.
+agents:
+  claude-code:
+    # acceptEdits lets Claude edit files but not run shell commands.
+    # Use bypassPermissions (or allowedTools) to let it run tests unattended.
+    permissionMode: acceptEdits
+    # model: sonnet
+    # allowedTools: ["Edit", "Write", "Bash(npm test:*)"]
+  codex:
+    # workspace-write blocks network access (no `gh`, no dependency installs). To allow it:
+    # extraArgs: ["-c", "sandbox_workspace_write.network_access=true"]
+    sandbox: workspace-write
+  copilot:
+    allowAllTools: true
+  cline:
+    autoApprove: true
+  opencode:
+    autoApprove: true
+    # model: anthropic/claude-sonnet-4-5
+  pi: {}
+    # provider: anthropic
+  mini-swe-agent: {}
+    # model: anthropic/claude-sonnet-4-5

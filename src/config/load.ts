@@ -1,0 +1,56 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { parse as parseYaml } from 'yaml';
+import { parseConfig, type Config } from './schema.js';
+
+export const CONFIG_FILE_NAMES = ['ovd.config.yaml', 'ovd.config.yml'];
+
+export interface LoadedConfig {
+  config: Config;
+  /** Path of the file that was read, or undefined when defaults were used. */
+  path?: string;
+}
+
+/**
+ * Loads `explicitPath` (relative to `directory`), or the first config file found
+ * in `directory` and then in `fallbackDirectories` (such as the repository
+ * root), or defaults.
+ */
+export async function loadConfig(
+  directory: string,
+  explicitPath?: string,
+  fallbackDirectories: string[] = [],
+): Promise<LoadedConfig> {
+  const path = explicitPath
+    ? resolve(directory, explicitPath)
+    : [directory, ...fallbackDirectories]
+        .flatMap((candidate) => CONFIG_FILE_NAMES.map((name) => join(candidate, name)))
+        .find((candidate) => existsSync(candidate));
+  if (path === undefined) return { config: parseConfig({}) };
+  if (!existsSync(path)) throw new Error(`Config file not found: ${path}`);
+  let raw: unknown;
+  try {
+    raw = parseYaml(await readFile(path, 'utf8'));
+  } catch (error) {
+    throw new Error(`Could not parse ${path}: ${(error as Error).message}`);
+  }
+  return { config: anchorWorktreeDir(parseConfig(raw), dirname(path)), path };
+}
+
+/** A relative `worktreeDir` is relative to the config file, not to where ovd is started. */
+function anchorWorktreeDir(config: Config, configDir: string): Config {
+  const dir = config.worktreeDir;
+  if (!dir || /^~(?=$|[\\/])/.test(dir) || isAbsolute(dir)) return config;
+  return { ...config, worktreeDir: resolve(configDir, dir) };
+}
+
+export function resolveWorktreeRoot(config: Config, repo: string, home = homedir()): string {
+  // Owner and name stay separate directories: joining them with "-" would give
+  // "a-b/c" and "a/b-c" the same worktree root.
+  const [owner = '', name = ''] = repo.split('/');
+  if (!config.worktreeDir) return join(home, '.ovd', 'worktrees', owner, name);
+  const expanded = config.worktreeDir.replace(/^~(?=$|[\\/])/, home);
+  return join(isAbsolute(expanded) ? expanded : resolve(expanded), owner, name);
+}

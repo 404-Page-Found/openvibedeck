@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.env
+.env.*
+.ovd-task.md
+ovd.config.yaml
+ovd.config.yml
