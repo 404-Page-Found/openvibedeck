@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeCode } from '../src/agents/claude-code.js';
 import { parseConfig } from '../src/config/schema.js';
 import { JobRunner, type JobDependencies } from '../src/core/jobs.js';
-import { AGENT_INSTRUCTION, TASK_FILE } from '../src/core/prompts.js';
+import { AGENT_INSTRUCTION, RESOLVED_FILE, TASK_FILE } from '../src/core/prompts.js';
 import type { TaskContext } from '../src/core/queue.js';
 import type { GitApi } from '../src/git/git.js';
 import type { GitHubApi, Issue, PullRequestDetail } from '../src/github/types.js';
@@ -39,7 +39,10 @@ const pullRequest: PullRequestDetail = {
   checks: [{ name: 'unit tests', state: 'failing', url: 'https://ci.test/1' }],
   reviews: [{ author: 'rev', state: 'CHANGES_REQUESTED', body: 'Please handle null.' }],
   comments: [],
-  threads: [{ path: 'src/parser.ts', line: 10, comments: [{ author: 'rev', body: 'Null check here.' }] }],
+  threads: [
+    { id: 'PRRT_1', path: 'src/parser.ts', line: 10, comments: [{ author: 'rev', body: 'Null check here.' }] },
+    { id: 'PRRT_2', path: 'src/parser.ts', line: 20, comments: [{ author: 'rev', body: 'Rename this.' }] },
+  ],
 };
 
 let root: string;
@@ -62,6 +65,7 @@ function setup(options: {
   trackedFiles?: string[];
   git?: Partial<GitApi>;
   agent?: (spec: SpawnSpec, execOptions: ExecOptions) => Partial<ExecResult> | Promise<Partial<ExecResult>>;
+  resolveThread?: (id: string) => Promise<void>;
   overrides?: Partial<JobDependencies>;
 }) {
   const git: GitApi = {
@@ -94,6 +98,10 @@ function setup(options: {
     createPullRequest: async (_repo, pr) => {
       events.push(`create pr ${pr.head} -> ${pr.base}: ${pr.title} | ${pr.body.split('\n')[0]}`);
       return 'https://github.com/acme/app/pull/99';
+    },
+    resolveReviewThread: async (id) => {
+      events.push(`resolve ${id}`);
+      await options.resolveThread?.(id);
     },
   };
   const agent = fakeRunner(options.agent);
@@ -135,6 +143,7 @@ describe('JobRunner: issue to pull request', () => {
       'fetch main',
       'worktree ovd/issue-7 from origin/main reset=false',
       'exclude /.ovd-task.md',
+      'exclude /.ovd-resolved.txt',
       'commit Resolve #7: Crash on empty input',
       'push ovd/issue-7',
       'create pr ovd/issue-7 -> main: Crash on empty input | Closes #7',
@@ -259,6 +268,7 @@ describe('JobRunner: driving a pull request', () => {
       'fetch feature/parser',
       'worktree ovd/pr-12 from origin/feature/parser reset=true',
       'exclude /.ovd-task.md',
+      'exclude /.ovd-resolved.txt',
       'commit Address feedback on #12',
       'push feature/parser',
       'remove worktree',
@@ -274,6 +284,96 @@ describe('JobRunner: driving a pull request', () => {
     const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
     expect(outcome).toMatchObject({ status: 'succeeded', message: 'No changes were needed' });
     expect(events.some((event) => event.startsWith('push'))).toBe(false);
+  });
+
+  it('resolves only the open threads the agent declared, after pushing', async () => {
+    const { jobs, context } = setup({
+      ahead: 1,
+      agent: (spec) => {
+        writeFileSync(join(spec.cwd ?? '', RESOLVED_FILE), 'PRRT_1\nPRRT_UNKNOWN\n');
+        return {};
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toEqual({
+      status: 'succeeded',
+      message: 'Pushed 1 commit(s) to feature/parser; resolved 1 review thread(s)',
+      url: pullRequest.url,
+    });
+    expect(events.filter((event) => event.startsWith('resolve'))).toEqual(['resolve PRRT_1']);
+    expect(events.indexOf('push feature/parser')).toBeLessThan(events.indexOf('resolve PRRT_1'));
+    expect(logs).toContain('Ignoring thread PRRT_UNKNOWN: it is not an open review thread on #12');
+  });
+
+  it('discards the declared threads when the agent exits non-zero', async () => {
+    const { jobs, context } = setup({
+      ahead: 1,
+      agent: (spec) => {
+        writeFileSync(join(spec.cwd ?? '', RESOLVED_FILE), 'PRRT_1\n');
+        return { code: 2 };
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toEqual({ status: 'failed', message: 'Claude Code exited with code 2' });
+    expect(events.some((event) => event.startsWith('push'))).toBe(false);
+    expect(events.some((event) => event.startsWith('resolve'))).toBe(false);
+  });
+
+  it('reports the declaration read error when the agent leaves a directory in its place', async () => {
+    const { jobs, context } = setup({
+      ahead: 1,
+      agent: (spec) => {
+        mkdirSync(join(spec.cwd ?? '', RESOLVED_FILE));
+        return {};
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toMatchObject({ status: 'failed', message: expect.stringContaining('EISDIR: illegal operation on a directory, read') });
+    expect(events.some((event) => event.startsWith('push'))).toBe(false);
+  });
+
+  it('does not resolve anything when no commit was pushed', async () => {
+    const { jobs, context } = setup({
+      ahead: 0,
+      agent: (spec) => {
+        writeFileSync(join(spec.cwd ?? '', RESOLVED_FILE), 'PRRT_1\n');
+        return {};
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toMatchObject({ status: 'succeeded', message: 'No changes were needed' });
+    expect(events.some((event) => event.startsWith('resolve'))).toBe(false);
+  });
+
+  it('keeps the job successful when a thread cannot be resolved', async () => {
+    const { jobs, context } = setup({
+      ahead: 1,
+      resolveThread: async (id) => {
+        if (id === 'PRRT_1') throw new Error('forbidden');
+      },
+      agent: (spec) => {
+        writeFileSync(join(spec.cwd ?? '', RESOLVED_FILE), 'PRRT_1\nPRRT_2\n');
+        return {};
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toEqual({
+      status: 'succeeded',
+      message: 'Pushed 1 commit(s) to feature/parser; resolved 1 review thread(s); 1 review thread(s) could not be resolved',
+      url: pullRequest.url,
+    });
+    expect(events).toContain('resolve PRRT_2');
+    expect(logs.some((line) => line.includes('forbidden'))).toBe(true);
   });
 
   it('refuses pull requests from forks', async () => {

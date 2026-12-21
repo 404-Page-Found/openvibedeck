@@ -109,6 +109,11 @@ checks, unresolved review threads, reviews and conversation. Afterwards `ovd` co
 pushes to the PR branch; "no changes were needed" counts as success. PRs from forks are
 listed but cannot be driven.
 
+The agent lists the IDs of the review threads it fixed in `.ovd-resolved.txt` (one per
+line, deleted and excluded from commits like `.ovd-task.md`). After a successful push,
+`ovd` resolves those threads that are still open on the PR. Threads the agent declined or
+did not list stay open, and the agent explains them in its final reply.
+
 ### Modes
 
 - **Manual** (default): the Pull requests view lists the PRs matching

@@ -106,6 +106,8 @@ const THREAD_COUNT_BATCH_SIZE = 50;
 
 const THREAD_COMMENTS_QUERY = `query($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$cursor){${THREAD_COMMENTS}}}}}`;
 
+const RESOLVE_THREAD_MUTATION = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}`;
+
 const login = (actor?: RawActor | null): string => actor?.login ?? 'unknown';
 
 export function toReviewState(decision: string | undefined): ReviewState {
@@ -327,6 +329,7 @@ export class GitHub implements GitHubApi {
       body: comment.body ?? '',
     });
     const reviewThreads: ReviewThread[] = threads.map((thread) => ({
+      id: thread.id ?? '',
       path: thread.path ?? '',
       line: thread.line ?? undefined,
       comments: (thread.comments?.nodes ?? []).map(toComment),
@@ -381,6 +384,17 @@ export class GitHub implements GitHubApi {
       thread.comments = { nodes: comments };
     }
     return unresolved;
+  }
+
+  async resolveReviewThread(threadId: string): Promise<void> {
+    const raw = await this.graphql<{
+      data?: { resolveReviewThread?: { thread?: { isResolved?: boolean } | null } | null };
+      errors?: { message: string }[];
+    }>(RESOLVE_THREAD_MUTATION, { id: threadId });
+    if (raw.errors?.length) throw new Error(raw.errors.map((error) => error.message).join('; '));
+    if (raw.data?.resolveReviewThread?.thread?.isResolved !== true) {
+      throw new Error(`GitHub did not confirm that thread ${threadId} is resolved`);
+    }
   }
 
   async findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined> {
