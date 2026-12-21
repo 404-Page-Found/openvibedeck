@@ -26,6 +26,8 @@ export interface PullRequest {
   isFork: boolean;
   /** ISO timestamp of the most recent submitted review, if any. */
   latestReviewAt?: string;
+  /** Unresolved inline review threads, counted over the first 100 threads; set by `Deck.refresh`. */
+  unresolvedThreads?: number;
 }
 
 export interface CheckInfo {
@@ -89,6 +91,7 @@ export interface GitHubApi {
   listIssues(repo: string, query: IssueQuery): Promise<Issue[]>;
   getIssue(repo: string, number: number): Promise<Issue>;
   listPullRequests(repo: string, limit: number, query?: PullRequestQuery): Promise<PullRequest[]>;
+  unresolvedThreadCounts(repo: string, numbers: number[]): Promise<Map<number, number>>;
   getPullRequest(repo: string, number: number): Promise<PullRequestDetail>;
   findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined>;
   createPullRequest(repo: string, pr: NewPullRequest): Promise<string>;

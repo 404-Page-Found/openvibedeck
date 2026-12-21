@@ -112,8 +112,11 @@ export class Deck extends EventEmitter {
         query ? github.listPullRequests(this.repo, config.listLimit, query) : [],
       ]);
       const merged = new Map([...recent, ...matching].map((pr) => [pr.number, pr]));
+      const threadCounts = await this.loadThreadCounts([...merged.keys()]);
       this.issues = issues;
-      this.pullRequests = [...merged.values()].sort((a, b) => b.number - a.number);
+      this.pullRequests = [...merged.values()]
+        .map((pr) => ({ ...pr, unresolvedThreads: threadCounts.get(pr.number) }))
+        .sort((a, b) => b.number - a.number);
       this.error = undefined;
       this.lastRefreshAt = this.now();
       if (this.mode === 'auto' && !this.stopped) this.autoEnqueue(startedAt);
@@ -122,6 +125,15 @@ export class Deck extends EventEmitter {
     } finally {
       this.loading = false;
       this.emit('change');
+    }
+  }
+
+  /** Counts are optional, so a failed lookup leaves them blank instead of dropping the lists. */
+  private async loadThreadCounts(numbers: number[]): Promise<Map<number, number>> {
+    try {
+      return await this.options.github.unresolvedThreadCounts(this.repo, numbers);
+    } catch {
+      return new Map();
     }
   }
 

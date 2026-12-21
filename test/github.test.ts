@@ -133,6 +133,59 @@ describe('GitHub client', () => {
     expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(3);
   });
 
+  it('adds unresolved thread counts to listed PRs with one batched GraphQL request', async () => {
+    const { runner, calls } = fakeRunner((spec) =>
+      spec.args[0] === 'api'
+        ? {
+            stdout: JSON.stringify({
+              data: {
+                repository: {
+                  pr1: { reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] } },
+                  pr2: { reviewThreads: { nodes: [{ isResolved: true }] } },
+                },
+              },
+            }),
+          }
+        : {
+            stdout: JSON.stringify([
+              { number: 1, title: 'A', headRefName: 'a', baseRefName: 'main', url: 'u1' },
+              { number: 2, title: 'B', headRefName: 'b', baseRefName: 'main', url: 'u2' },
+            ]),
+          },
+    );
+    const counts = await new GitHub(runner).unresolvedThreadCounts('acme/app', [1, 2]);
+
+    expect([...counts]).toEqual([
+      [1, 2],
+      [2, 0],
+    ]);
+    const countCall = calls.find((call) => call.args[0] === 'api');
+    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(1);
+    expect(countCall?.args).toContain('owner=acme');
+    expect(countCall?.args.join(' ')).toContain('pr1: pullRequest(number:1)');
+    expect(countCall?.args.join(' ')).toContain('pr2: pullRequest(number:2)');
+  });
+
+  it('splits large thread-count lookups into batches', async () => {
+    const { runner, calls } = fakeRunner(() => ({ stdout: JSON.stringify({ data: { repository: {} } }) }));
+    const numbers = Array.from({ length: 120 }, (_, i) => i + 1);
+    await new GitHub(runner).unresolvedThreadCounts('acme/app', numbers);
+
+    const queries = calls.filter((call) => call.args[0] === 'api').map((call) => call.args.join(' '));
+    const aliasCounts = queries.map((query) => (query.match(/pullRequest\(number:/g) ?? []).length);
+    expect(aliasCounts).toEqual([50, 50, 20]);
+  });
+
+  it('lists PRs without fetching thread counts', async () => {
+    const { runner, calls } = fakeRunner(() => ({
+      stdout: JSON.stringify([{ number: 1, title: 'A', headRefName: 'a', baseRefName: 'main', url: 'u1' }]),
+    }));
+    const prs = await new GitHub(runner).listPullRequests('acme/app', 50);
+
+    expect(prs[0]?.unresolvedThreads).toBeUndefined();
+    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(0);
+  });
+
   it('keeps only unresolved review threads', async () => {
     const { runner } = fakeRunner((spec) =>
       spec.args[0] === 'api'
