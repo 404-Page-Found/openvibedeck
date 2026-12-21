@@ -118,30 +118,34 @@ export class JobRunner {
 
     log(`Loading pull request #${payload.number} from ${repo}…`);
     const pr = await github.getPullRequest(repo, payload.number);
-    if (pr.isFork) {
-      return { status: 'failed', message: 'Pull requests from forks are not supported' };
-    }
+    const remote = pr.isFork ? await this.forkRemote(pr) : undefined;
+    const source = remote ?? 'origin';
     const branch = `${config.branchPrefix}pr-${pr.number}`;
     const path = join(this.deps.worktreeRoot, `pr-${pr.number}`);
 
     log(`Preparing worktree ${path} at ${pr.headRef}…`);
-    await this.prepareWorktree(context, pr.headRef, {
-      path,
-      branch,
-      startPoint: `origin/${pr.headRef}`,
-      reset: true,
-    });
+    await this.prepareWorktree(
+      context,
+      pr.headRef,
+      {
+        path,
+        branch,
+        startPoint: `${source}/${pr.headRef}`,
+        reset: true,
+      },
+      remote,
+    );
 
     const run = await this.runAgentIn(path, buildPullRequestTask(repo, pr), payload, context);
     if (run.failure) return run.failure;
 
     await git.commitAll(path, `Address feedback on #${pr.number}`);
-    const ahead = await git.aheadCount(path, `origin/${pr.headRef}`);
+    const ahead = await git.aheadCount(path, `${source}/${pr.headRef}`);
     this.checkpoint(context);
     let threadNote = '';
     if (ahead > 0) {
       log(`Pushing ${ahead} commit(s) to ${pr.headRef}…`);
-      await git.push(path, pr.headRef);
+      await git.push(path, pr.headRef, remote);
       threadNote = await this.resolveThreads(pr, run.declaredThreadIds, context);
     }
     const note = await this.cleanup(path, context);
@@ -150,6 +154,21 @@ export class JobRunner {
       message: `${ahead > 0 ? `Pushed ${ahead} commit(s) to ${pr.headRef}` : 'No changes were needed'}${threadNote}${note}`,
       url: pr.url,
     };
+  }
+
+  /** Points a remote at the fork a PR comes from; throws when maintainers cannot push to it. */
+  private async forkRemote(pr: PullRequestDetail): Promise<string> {
+    if (!pr.headRepo) throw new Error('The fork this pull request comes from no longer exists');
+    if (!pr.maintainerCanModify) {
+      throw new Error(
+        `The fork ${pr.headRepo} does not allow maintainers to push; its owner must enable "Allow edits from maintainers"`,
+      );
+    }
+    // GitHub owners cannot contain "--", so the first "--" separates owner from repo and the name is unique.
+    const name = `ovd-fork-${pr.headRepo.replace('/', '--')}`;
+    const url = await this.deps.git.repoUrl(pr.headRepo);
+    await this.locked(() => this.deps.git.ensureRemote(name, url));
+    return name;
   }
 
   /**
@@ -235,11 +254,12 @@ export class JobRunner {
     context: TaskContext,
     fetchBranch: string,
     request: Parameters<GitApi['ensureWorktree']>[0],
+    remote?: string,
   ): Promise<void> {
     await mkdir(this.deps.worktreeRoot, { recursive: true });
     await this.locked(async () => {
       this.checkpoint(context);
-      await this.deps.git.fetch(fetchBranch);
+      await this.deps.git.fetch(fetchBranch, remote);
       await this.deps.git.ensureWorktree(request);
     });
   }

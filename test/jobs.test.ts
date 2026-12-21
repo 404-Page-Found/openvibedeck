@@ -69,7 +69,9 @@ function setup(options: {
   overrides?: Partial<JobDependencies>;
 }) {
   const git: GitApi = {
-    fetch: async (branch) => void events.push(`fetch ${branch}`),
+    fetch: async (branch, remote) => void events.push(`fetch ${branch}${remote ? ` via ${remote}` : ''}`),
+    ensureRemote: async (name, url) => void events.push(`remote ${name} ${url}`),
+    repoUrl: async (slug) => `https://github.com/${slug}.git`,
     ensureWorktree: async (request) => {
       events.push(`worktree ${request.branch} from ${request.startPoint} reset=${request.reset}`);
       await mkdir(request.path, { recursive: true });
@@ -85,7 +87,7 @@ function setup(options: {
     isTracked: async (_cwd, file) => (options.trackedFiles ?? []).includes(file),
     excludeLocally: async (_cwd, pattern) => void events.push(`exclude ${pattern}`),
     aheadCount: async () => options.ahead ?? 1,
-    push: async (_cwd, branch) => void events.push(`push ${branch}`),
+    push: async (_cwd, branch, remote) => void events.push(`push ${branch}${remote ? ` via ${remote}` : ''}`),
     ...options.git,
   };
   const github: GitHubApi = {
@@ -376,16 +378,58 @@ describe('JobRunner: driving a pull request', () => {
     expect(logs.some((line) => line.includes('forbidden'))).toBe(true);
   });
 
-  it('refuses pull requests from forks', async () => {
+  it('drives a fork PR through a remote for the fork when maintainers can push to it', async () => {
     const { jobs, context, agent } = setup({
+      ahead: 1,
       overrides: {
         github: {
-          getPullRequest: async () => ({ ...pullRequest, isFork: true }),
+          getPullRequest: async () => ({
+            ...pullRequest,
+            isFork: true,
+            headRepo: 'octo/app',
+            maintainerCanModify: true,
+          }),
         } as unknown as GitHubApi,
       },
     });
     const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toEqual({
+      status: 'succeeded',
+      message: 'Pushed 1 commit(s) to feature/parser',
+      url: pullRequest.url,
+    });
+    expect(events).toEqual([
+      'remote ovd-fork-octo--app https://github.com/octo/app.git',
+      'fetch feature/parser via ovd-fork-octo--app',
+      'worktree ovd/pr-12 from ovd-fork-octo--app/feature/parser reset=true',
+      'exclude /.ovd-task.md',
+      'exclude /.ovd-resolved.txt',
+      'commit Address feedback on #12',
+      'push feature/parser via ovd-fork-octo--app',
+      'remove worktree',
+    ]);
+    expect(agent.calls).toHaveLength(1);
+  });
+
+  it('refuses a fork whose owner does not let maintainers push, before running the agent', async () => {
+    const { jobs, context, agent } = setup({
+      overrides: {
+        github: {
+          getPullRequest: async () => ({
+            ...pullRequest,
+            isFork: true,
+            headRepo: 'octo/app',
+            maintainerCanModify: false,
+          }),
+        } as unknown as GitHubApi,
+      },
+    });
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
     expect(outcome.status).toBe('failed');
+    expect(outcome.message).toContain('Allow edits from maintainers');
     expect(agent.calls).toHaveLength(0);
+    expect(events.some((event) => event.startsWith('fetch'))).toBe(false);
   });
 });
