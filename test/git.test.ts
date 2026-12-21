@@ -164,6 +164,12 @@ describe('Git (integration)', () => {
     expect(await git.repoUrl('octo/app')).toBe('https://github.com/octo/app.git');
   });
 
+  it('builds a fork URL over the transport origin pushes with', async () => {
+    run(clone, 'remote', 'add', 'split', 'https://github.com/acme/app.git');
+    run(clone, 'remote', 'set-url', '--push', 'split', 'git@github.com:acme/app.git');
+    expect(await new Git(spawnRunner, clone, 'split').repoUrl('octo/app')).toBe('git@github.com:octo/app.git');
+  });
+
   it('reports tracked files and excludes a pattern locally, once', async () => {
     const path = join(base, 'worktrees', 'issue-5');
     await git.ensureWorktree({ path, branch: 'ovd/issue-5', startPoint: 'origin/main', reset: false });

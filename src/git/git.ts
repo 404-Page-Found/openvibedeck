@@ -79,7 +79,7 @@ export class Git implements GitApi {
   }
 
   async repoUrl(slug: string): Promise<string> {
-    const origin = await this.git(['remote', 'get-url', this.remote]);
+    const origin = await this.git(['remote', 'get-url', '--push', this.remote]);
     const ssh = /^ssh:\/\/([^/]+)\//.exec(origin);
     if (ssh) return `ssh://${ssh[1]}/${slug}.git`;
     const scp = /^([^/:\s]+@[^/:\s]+):/.exec(origin);
