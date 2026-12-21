@@ -40,6 +40,8 @@ export interface Comment {
 }
 
 export interface ReviewThread {
+  /** GraphQL node ID, needed to resolve the thread. */
+  id: string;
   path: string;
   line?: number;
   comments: Comment[];
@@ -92,4 +94,5 @@ export interface GitHubApi {
   getPullRequest(repo: string, number: number): Promise<PullRequestDetail>;
   findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined>;
   createPullRequest(repo: string, pr: NewPullRequest): Promise<string>;
+  resolveReviewThread(threadId: string): Promise<void>;
 }

@@ -99,6 +99,8 @@ const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:S
 
 const THREAD_COMMENTS_QUERY = `query($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$cursor){${THREAD_COMMENTS}}}}}`;
 
+const RESOLVE_THREAD_MUTATION = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}`;
+
 const login = (actor?: RawActor | null): string => actor?.login ?? 'unknown';
 
 export function toReviewState(decision: string | undefined): ReviewState {
@@ -291,6 +293,7 @@ export class GitHub implements GitHubApi {
       body: comment.body ?? '',
     });
     const reviewThreads: ReviewThread[] = threads.map((thread) => ({
+      id: thread.id ?? '',
       path: thread.path ?? '',
       line: thread.line ?? undefined,
       comments: (thread.comments?.nodes ?? []).map(toComment),
@@ -345,6 +348,10 @@ export class GitHub implements GitHubApi {
       thread.comments = { nodes: comments };
     }
     return unresolved;
+  }
+
+  async resolveReviewThread(threadId: string): Promise<void> {
+    await this.graphql(RESOLVE_THREAD_MUTATION, { id: threadId });
   }
 
   async findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined> {

@@ -126,8 +126,8 @@ describe('GitHub client', () => {
     const detail = await new GitHub(runner).getPullRequest('acme/app', 4);
 
     expect(detail.threads).toEqual([
-      { path: 'a.ts', line: 1, comments: [{ author: 'r', body: 'first' }, { author: 'r', body: 'second' }] },
-      { path: 'b.ts', line: 2, comments: [{ author: 'r', body: 'late' }] },
+      { id: 'T1', path: 'a.ts', line: 1, comments: [{ author: 'r', body: 'first' }, { author: 'r', body: 'second' }] },
+      { id: 'T2', path: 'b.ts', line: 2, comments: [{ author: 'r', body: 'late' }] },
     ]);
     // Two thread pages and one extra comment page; the resolved thread is not expanded.
     expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(3);
@@ -144,7 +144,7 @@ describe('GitHub client', () => {
                     reviewThreads: {
                       nodes: [
                         { isResolved: true, path: 'a.ts', line: 1, comments: { nodes: [{ author: { login: 'r' }, body: 'old' }] } },
-                        { isResolved: false, path: 'b.ts', line: null, comments: { nodes: [{ author: { login: 'r' }, body: 'new' }] } },
+                        { id: 'T9', isResolved: false, path: 'b.ts', line: null, comments: { nodes: [{ author: { login: 'r' }, body: 'new' }] } },
                       ],
                     },
                   },
@@ -155,8 +155,16 @@ describe('GitHub client', () => {
         : { stdout: JSON.stringify({ number: 4, title: 'Fix', headRefName: 'fix', baseRefName: 'main', url: 'u', body: 'b' }) },
     );
     const detail = await new GitHub(runner).getPullRequest('acme/app', 4);
-    expect(detail.threads).toEqual([{ path: 'b.ts', line: undefined, comments: [{ author: 'r', body: 'new' }] }]);
+    expect(detail.threads).toEqual([{ id: 'T9', path: 'b.ts', line: undefined, comments: [{ author: 'r', body: 'new' }] }]);
     expect(detail.body).toBe('b');
+  });
+
+  it('resolves a review thread by its node ID', async () => {
+    const { runner, calls } = fakeRunner(() => ({ stdout: '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}' }));
+    await new GitHub(runner).resolveReviewThread('PRRT_1');
+    expect(calls[0]?.args.slice(0, 2)).toEqual(['api', 'graphql']);
+    expect(calls[0]?.args).toContain('id=PRRT_1');
+    expect(calls[0]?.args.some((arg) => arg.includes('resolveReviewThread(input:{threadId:$id})'))).toBe(true);
   });
 
   it('opens a pull request and returns its URL', async () => {

@@ -1,14 +1,17 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runAgent } from '../agents/run.js';
 import type { AgentAdapter, AgentSettings } from '../agents/types.js';
 import type { Config } from '../config/schema.js';
 import type { GitApi } from '../git/git.js';
-import type { GitHubApi } from '../github/types.js';
+import type { GitHubApi, PullRequestDetail } from '../github/types.js';
 import type { ProcessRunner } from '../util/exec.js';
-import { AGENT_INSTRUCTION, TASK_FILE, buildIssueTask, buildPullRequestTask } from './prompts.js';
+import { AGENT_INSTRUCTION, RESOLVED_FILE, TASK_FILE, buildIssueTask, buildPullRequestTask } from './prompts.js';
 import type { TaskContext, TaskOutcome } from './queue.js';
+
+/** Files ovd writes into a worktree for the agent. They are never committed. */
+const RESERVED_FILES = [TASK_FILE, RESOLVED_FILE];
 
 export interface JobPayload {
   kind: 'issue' | 'pr';
@@ -28,6 +31,18 @@ export interface JobDependencies {
 }
 
 class Cancelled extends Error {}
+
+/** Result of one agent run: a failure outcome, or the thread IDs the agent declared addressed. */
+interface AgentRun {
+  failure?: TaskOutcome;
+  declaredThreadIds: string[];
+}
+
+/** Reads the IDs listed one per line in a file the agent wrote; a missing file lists none. */
+async function readDeclaredThreadIds(file: string): Promise<string[]> {
+  const text = await readFile(file, 'utf8').catch(() => '');
+  return [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== ''))];
+}
 
 /** Executes queue tasks: prepares a worktree, runs the agent, and publishes the result. */
 export class JobRunner {
@@ -67,7 +82,7 @@ export class JobRunner {
       reset: false,
     });
 
-    const failure = await this.runAgentIn(path, buildIssueTask(repo, issue), payload, context);
+    const { failure } = await this.runAgentIn(path, buildIssueTask(repo, issue), payload, context);
     if (failure) return failure;
 
     await git.commitAll(path, `Resolve #${issue.number}: ${issue.title}`);
@@ -114,54 +129,84 @@ export class JobRunner {
       reset: true,
     });
 
-    const failure = await this.runAgentIn(path, buildPullRequestTask(repo, pr), payload, context);
-    if (failure) return failure;
+    const run = await this.runAgentIn(path, buildPullRequestTask(repo, pr), payload, context);
+    if (run.failure) return run.failure;
 
     await git.commitAll(path, `Address feedback on #${pr.number}`);
     const ahead = await git.aheadCount(path, `origin/${pr.headRef}`);
     this.checkpoint(context);
+    let threadNote = '';
     if (ahead > 0) {
       log(`Pushing ${ahead} commit(s) to ${pr.headRef}…`);
       await git.push(path, pr.headRef);
+      threadNote = await this.resolveThreads(pr, run.declaredThreadIds, context);
     }
     const note = await this.cleanup(path, context);
     return {
       status: 'succeeded',
-      message: `${ahead > 0 ? `Pushed ${ahead} commit(s) to ${pr.headRef}` : 'No changes were needed'}${note}`,
+      message: `${ahead > 0 ? `Pushed ${ahead} commit(s) to ${pr.headRef}` : 'No changes were needed'}${threadNote}${note}`,
       url: pr.url,
     };
   }
 
-  /** Runs the agent on a task; returns an outcome only when it did not succeed. */
-  private async runAgentIn(
-    path: string,
-    task: string,
-    payload: JobPayload,
-    context: TaskContext,
-  ): Promise<TaskOutcome | undefined> {
+  /**
+   * Resolves the review threads the agent declared addressed, once their fixes are pushed.
+   * Only threads that are still open on the PR are touched; a failure is logged and does not fail the job.
+   */
+  private async resolveThreads(pr: PullRequestDetail, declaredIds: string[], context: TaskContext): Promise<string> {
+    const open = new Set(pr.threads.map((thread) => thread.id));
+    let resolved = 0;
+    let failed = 0;
+    for (const id of declaredIds) {
+      if (!open.has(id)) {
+        context.log(`Ignoring thread ${id}: it is not an open review thread on #${pr.number}`);
+        continue;
+      }
+      try {
+        await this.deps.github.resolveReviewThread(id);
+        resolved++;
+      } catch (error) {
+        failed++;
+        context.log(`Could not resolve thread ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    if (resolved > 0) context.log(`Resolved ${resolved} review thread(s).`);
+    return [
+      resolved > 0 ? `; resolved ${resolved} review thread(s)` : '',
+      failed > 0 ? `; ${failed} review thread(s) could not be resolved` : '',
+    ].join('');
+  }
+
+  /** Runs the agent on a task and reports a failure outcome, or the threads it declared addressed. */
+  private async runAgentIn(path: string, task: string, payload: JobPayload, context: TaskContext): Promise<AgentRun> {
     const adapter = this.deps.getAgent(payload.agentId);
-    if (!adapter) return { status: 'failed', message: `Unknown agent "${payload.agentId}"` };
+    if (!adapter) return { failure: { status: 'failed', message: `Unknown agent "${payload.agentId}"` }, declaredThreadIds: [] };
     const settings: AgentSettings = this.deps.config.agents[adapter.id] ?? {};
     const taskFile = join(path, TASK_FILE);
 
     this.checkpoint(context);
-    // A worktree is created by git, so an untracked task file can only be a
+    // A worktree is created by git, so an untracked reserved file can only be a
     // leftover of an earlier run. A tracked one belongs to the repository and
     // must not be overwritten, deleted, or have that deletion committed.
     const tracked = await this.locked(async () => {
-      if (await this.deps.git.isTracked(path, TASK_FILE)) return true;
-      // Ignored locally so that an agent running `git add -A` cannot commit it.
-      await this.deps.git.excludeLocally(path, `/${TASK_FILE}`);
-      return false;
+      for (const file of RESERVED_FILES) {
+        if (await this.deps.git.isTracked(path, file)) return file;
+      }
+      // Ignored locally so that an agent running `git add -A` cannot commit them.
+      for (const file of RESERVED_FILES) {
+        await this.deps.git.excludeLocally(path, `/${file}`);
+      }
+      return undefined;
     });
     if (tracked) {
       return {
-        status: 'failed',
-        message: `The repository tracks a file named ${TASK_FILE}, which ovd reserves for its task file`,
+        failure: { status: 'failed', message: `The repository tracks a file named ${tracked}, which ovd reserves for its own use` },
+        declaredThreadIds: [],
       };
     }
     const scratchDir = await mkdtemp(join(tmpdir(), 'ovd-run-'));
     let result;
+    let declaredThreadIds: string[] = [];
     try {
       await writeFile(taskFile, task, 'utf8');
       context.log(`Running ${adapter.displayName}…`);
@@ -170,14 +215,17 @@ export class JobRunner {
         { prompt: AGENT_INSTRUCTION, cwd: path, settings, scratchDir },
         { runner: this.deps.runner, signal: context.signal, onOutput: context.log },
       );
+      declaredThreadIds = await readDeclaredThreadIds(join(path, RESOLVED_FILE));
     } finally {
-      await rm(taskFile, { force: true });
+      for (const file of RESERVED_FILES) {
+        await rm(join(path, file), { force: true });
+      }
       await rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
     }
-    if (result.status === 'cancelled') return { status: 'cancelled', message: result.message };
-    if (result.status === 'failure') return { status: 'failed', message: result.message };
+    if (result.status === 'cancelled') return { failure: { status: 'cancelled', message: result.message }, declaredThreadIds: [] };
+    if (result.status === 'failure') return { failure: { status: 'failed', message: result.message }, declaredThreadIds: [] };
     context.log(`${adapter.displayName} finished.`);
-    return undefined;
+    return { declaredThreadIds };
   }
 
   private async prepareWorktree(
