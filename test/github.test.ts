@@ -159,8 +159,19 @@ describe('GitHub client', () => {
       [1, 2],
       [2, 0],
     ]);
+    const countCall = calls.find((call) => call.args[0] === 'api');
     expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(1);
-    expect(calls.find((call) => call.args[0] === 'api')?.args).toContain('owner=acme');
+    expect(countCall?.args).toContain('owner=acme');
+    expect(countCall?.args.join(' ')).toContain('pr1: pullRequest(number:1)');
+    expect(countCall?.args.join(' ')).toContain('pr2: pullRequest(number:2)');
+  });
+
+  it('splits large thread-count lookups into batches', async () => {
+    const { runner, calls } = fakeRunner(() => ({ stdout: JSON.stringify({ data: { repository: {} } }) }));
+    const numbers = Array.from({ length: 120 }, (_, i) => i + 1);
+    await new GitHub(runner).unresolvedThreadCounts('acme/app', numbers);
+
+    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(3);
   });
 
   it('lists PRs without fetching thread counts', async () => {

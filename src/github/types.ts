@@ -26,7 +26,7 @@ export interface PullRequest {
   isFork: boolean;
   /** ISO timestamp of the most recent submitted review, if any. */
   latestReviewAt?: string;
-  /** Unresolved inline review threads, counted over the first 100 threads; set by list queries. */
+  /** Unresolved inline review threads, counted over the first 100 threads; set by `Deck.refresh`. */
   unresolvedThreads?: number;
 }
 

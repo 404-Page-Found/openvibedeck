@@ -74,14 +74,14 @@ describe('Deck', () => {
     const { deck } = setup({ filters: { pullRequests: { labels: ['agent'] } } }, []);
     const options = (deck as unknown as { options: DeckOptions }).options;
     options.github.listPullRequests = async (_repo, _limit, query) => (query ? [pr(5)] : [pr(100), pr(90)]);
-    let countCalls = 0;
-    options.github.unresolvedThreadCounts = async () => {
-      countCalls += 1;
+    let countedNumbers: number[] = [];
+    options.github.unresolvedThreadCounts = async (_repo, numbers) => {
+      countedNumbers = numbers;
       return new Map([[100, 3]]);
     };
 
     await deck.refresh();
-    expect(countCalls).toBe(1);
+    expect(countedNumbers).toEqual([100, 90, 5]);
     expect(deck.pullRequests.map((item) => [item.number, item.unresolvedThreads])).toEqual([
       [100, 3],
       [90, undefined],

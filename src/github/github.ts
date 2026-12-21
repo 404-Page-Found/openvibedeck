@@ -102,6 +102,7 @@ const PR_LIST_FIELDS =
 const THREAD_COMMENTS = 'pageInfo{hasNextPage endCursor} nodes{author{login} body}';
 
 const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:100){${THREAD_COMMENTS}}}}}}}`;
+const THREAD_COUNT_BATCH_SIZE = 50;
 
 const THREAD_COMMENTS_QUERY = `query($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$cursor){${THREAD_COMMENTS}}}}}`;
 
@@ -278,21 +279,31 @@ export class GitHub implements GitHubApi {
     return raw.map(toPullRequest);
   }
 
-  /** Unresolved thread counts for several PRs in a single GraphQL request. */
+  /** Unresolved thread counts for several PRs, batched into GraphQL requests of up to 50 PRs each. */
   async unresolvedThreadCounts(repo: string, numbers: number[]): Promise<Map<number, number>> {
     const counts = new Map<number, number>();
-    if (numbers.length === 0) return counts;
     const [owner = '', name = ''] = repo.split('/');
-    const fields = numbers
-      .map((number) => `pr${number}: pullRequest(number:${number}){reviewThreads(first:100){nodes{isResolved}}}`)
-      .join(' ');
-    const raw = await this.graphql<RawThreadCounts>(
-      `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`,
-      { owner, name },
+    const batches: number[][] = [];
+    for (let i = 0; i < numbers.length; i += THREAD_COUNT_BATCH_SIZE) {
+      batches.push(numbers.slice(i, i + THREAD_COUNT_BATCH_SIZE));
+    }
+    const results = await Promise.all(
+      batches.map(async (batch) => {
+        const fields = batch
+          .map((number) => `pr${number}: pullRequest(number:${number}){reviewThreads(first:100){nodes{isResolved}}}`)
+          .join(' ');
+        const raw = await this.graphql<RawThreadCounts>(
+          `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`,
+          { owner, name },
+        );
+        return { batch, raw };
+      }),
     );
-    for (const number of numbers) {
-      const nodes = raw.data?.repository?.[`pr${number}`]?.reviewThreads?.nodes;
-      if (nodes) counts.set(number, nodes.filter((thread) => thread.isResolved === false).length);
+    for (const { batch, raw } of results) {
+      for (const number of batch) {
+        const nodes = raw.data?.repository?.[`pr${number}`]?.reviewThreads?.nodes;
+        if (nodes) counts.set(number, nodes.filter((thread) => thread.isResolved === false).length);
+      }
     }
     return counts;
   }
