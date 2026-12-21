@@ -171,7 +171,9 @@ describe('GitHub client', () => {
     const numbers = Array.from({ length: 120 }, (_, i) => i + 1);
     await new GitHub(runner).unresolvedThreadCounts('acme/app', numbers);
 
-    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(3);
+    const queries = calls.filter((call) => call.args[0] === 'api').map((call) => call.args.join(' '));
+    const aliasCounts = queries.map((query) => (query.match(/pullRequest\(number:/g) ?? []).length);
+    expect(aliasCounts).toEqual([50, 50, 20]);
   });
 
   it('lists PRs without fetching thread counts', async () => {
