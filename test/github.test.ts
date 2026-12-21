@@ -167,6 +167,16 @@ describe('GitHub client', () => {
     expect(calls[0]?.args.some((arg) => arg.includes('resolveReviewThread(input:{threadId:$id})'))).toBe(true);
   });
 
+  it('fails when GitHub does not confirm the thread is resolved', async () => {
+    const { runner } = fakeRunner(() => ({ stdout: '{"data":{"resolveReviewThread":{"thread":{"isResolved":false}}}}' }));
+    await expect(new GitHub(runner).resolveReviewThread('PRRT_1')).rejects.toThrow('did not confirm');
+  });
+
+  it('fails when the resolve mutation returns GraphQL errors', async () => {
+    const { runner } = fakeRunner(() => ({ stdout: '{"data":null,"errors":[{"message":"Forbidden"}]}' }));
+    await expect(new GitHub(runner).resolveReviewThread('PRRT_1')).rejects.toThrow('Forbidden');
+  });
+
   it('opens a pull request and returns its URL', async () => {
     const { runner, calls } = fakeRunner(() => ({ stdout: 'Creating pull request\nhttps://github.com/acme/app/pull/9\n' }));
     const url = await new GitHub(runner).createPullRequest('acme/app', {

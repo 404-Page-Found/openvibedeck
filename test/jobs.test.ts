@@ -306,6 +306,22 @@ describe('JobRunner: driving a pull request', () => {
     expect(logs).toContain('Ignoring thread PRRT_UNKNOWN: it is not an open review thread on #12');
   });
 
+  it('discards the declared threads when the agent exits non-zero', async () => {
+    const { jobs, context } = setup({
+      ahead: 1,
+      agent: (spec) => {
+        writeFileSync(join(spec.cwd ?? '', RESOLVED_FILE), 'PRRT_1\n');
+        return { code: 2 };
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toEqual({ status: 'failed', message: 'Claude Code exited with code 2' });
+    expect(events.some((event) => event.startsWith('push'))).toBe(false);
+    expect(events.some((event) => event.startsWith('resolve'))).toBe(false);
+  });
+
   it('does not resolve anything when no commit was pushed', async () => {
     const { jobs, context } = setup({
       ahead: 0,

@@ -40,7 +40,10 @@ interface AgentRun {
 
 /** Reads the IDs listed one per line in a file the agent wrote; a missing file lists none. */
 async function readDeclaredThreadIds(file: string): Promise<string[]> {
-  const text = await readFile(file, 'utf8').catch(() => '');
+  const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
   return [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== ''))];
 }
 

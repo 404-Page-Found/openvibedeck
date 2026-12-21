@@ -351,7 +351,14 @@ export class GitHub implements GitHubApi {
   }
 
   async resolveReviewThread(threadId: string): Promise<void> {
-    await this.graphql(RESOLVE_THREAD_MUTATION, { id: threadId });
+    const raw = await this.graphql<{
+      data?: { resolveReviewThread?: { thread?: { isResolved?: boolean } | null } | null };
+      errors?: { message: string }[];
+    }>(RESOLVE_THREAD_MUTATION, { id: threadId });
+    if (raw.errors?.length) throw new Error(raw.errors.map((error) => error.message).join('; '));
+    if (raw.data?.resolveReviewThread?.thread?.isResolved !== true) {
+      throw new Error(`GitHub did not confirm that thread ${threadId} is resolved`);
+    }
   }
 
   async findPullRequestForBranch(repo: string, branch: string): Promise<string | undefined> {
