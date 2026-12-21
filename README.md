@@ -54,8 +54,11 @@ own existing logins.
 ## Usage
 
 Run `ovd` inside a clone of the repository you want to work on (it needs the clone to
-create worktrees). Branches are fetched from and pushed to the clone's `origin`, so
-`ovd` refuses to start when the target repository is not the one `origin` points to:
+create worktrees). Issue branches and pull requests from the target repository are fetched
+from and pushed to the clone's `origin`, so `ovd` refuses to start when the target repository
+is not the one `origin` points to. Pull requests from forks are fetched from and pushed to a
+`ovd-fork-<owner>--<repo>` remote that `ovd` maintains in the clone, using the same transport
+(SSH or HTTPS) as `origin`:
 
 ```sh
 cd path/to/your/repo

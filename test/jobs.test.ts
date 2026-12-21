@@ -71,6 +71,7 @@ function setup(options: {
   const git: GitApi = {
     fetch: async (branch, remote) => void events.push(`fetch ${branch}${remote ? ` via ${remote}` : ''}`),
     ensureRemote: async (name, url) => void events.push(`remote ${name} ${url}`),
+    repoUrl: async (slug) => `https://github.com/${slug}.git`,
     ensureWorktree: async (request) => {
       events.push(`worktree ${request.branch} from ${request.startPoint} reset=${request.reset}`);
       await mkdir(request.path, { recursive: true });
@@ -399,13 +400,13 @@ describe('JobRunner: driving a pull request', () => {
       url: pullRequest.url,
     });
     expect(events).toEqual([
-      'remote ovd-fork-octo-app https://github.com/octo/app.git',
-      'fetch feature/parser via ovd-fork-octo-app',
-      'worktree ovd/pr-12 from ovd-fork-octo-app/feature/parser reset=true',
+      'remote ovd-fork-octo--app https://github.com/octo/app.git',
+      'fetch feature/parser via ovd-fork-octo--app',
+      'worktree ovd/pr-12 from ovd-fork-octo--app/feature/parser reset=true',
       'exclude /.ovd-task.md',
       'exclude /.ovd-resolved.txt',
       'commit Address feedback on #12',
-      'push feature/parser via ovd-fork-octo-app',
+      'push feature/parser via ovd-fork-octo--app',
       'remove worktree',
     ]);
     expect(agent.calls).toHaveLength(1);

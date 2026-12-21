@@ -138,16 +138,30 @@ describe('Git (integration)', () => {
     expect(run(single, 'rev-parse', '--verify', 'origin/feature')).toMatch(/^[0-9a-f]{40}/);
   });
 
-  it('fetches a branch from a named fork remote, updating its URL when it already exists', async () => {
+  it('fetches a branch from a named fork remote, replacing a stale URL and push URL', async () => {
     const fork = join(base, 'fork.git');
+    const stale = join(base, 'stale.git');
     run(base, 'init', '--bare', fork);
+    run(base, 'init', '--bare', stale);
     run(clone, 'push', fork, 'origin/main:refs/heads/fork-feature');
 
-    await git.ensureRemote('ovd-fork-octo-app', fork);
+    await git.ensureRemote('ovd-fork-octo-app', stale);
+    run(clone, 'remote', 'set-url', '--push', 'ovd-fork-octo-app', stale);
     await git.ensureRemote('ovd-fork-octo-app', fork);
     await git.fetch('fork-feature', 'ovd-fork-octo-app');
     expect(run(clone, 'rev-parse', '--verify', 'ovd-fork-octo-app/fork-feature')).toMatch(/^[0-9a-f]{40}/);
     expect(run(clone, 'remote', 'get-url', 'ovd-fork-octo-app')).toBe(fork);
+    expect(run(clone, 'remote', 'get-url', '--push', 'ovd-fork-octo-app')).toBe(fork);
+  });
+
+  it('builds a fork URL over the same transport as origin', async () => {
+    run(clone, 'remote', 'add', 'mirror', 'git@github.com:acme/app.git');
+    expect(await new Git(spawnRunner, clone, 'mirror').repoUrl('octo/app')).toBe('git@github.com:octo/app.git');
+    run(clone, 'remote', 'add', 'ssh-mirror', 'ssh://git@example.com:2222/acme/app.git');
+    expect(await new Git(spawnRunner, clone, 'ssh-mirror').repoUrl('octo/app')).toBe(
+      'ssh://git@example.com:2222/octo/app.git',
+    );
+    expect(await git.repoUrl('octo/app')).toBe('https://github.com/octo/app.git');
   });
 
   it('reports tracked files and excludes a pattern locally, once', async () => {

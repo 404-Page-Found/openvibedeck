@@ -164,8 +164,10 @@ export class JobRunner {
         `The fork ${pr.headRepo} does not allow maintainers to push; its owner must enable "Allow edits from maintainers"`,
       );
     }
-    const name = `ovd-fork-${pr.headRepo.replace('/', '-')}`;
-    await this.locked(() => this.deps.git.ensureRemote(name, `https://github.com/${pr.headRepo}.git`));
+    // GitHub owners cannot contain "--", so the first "--" separates owner from repo and the name is unique.
+    const name = `ovd-fork-${pr.headRepo.replace('/', '--')}`;
+    const url = await this.deps.git.repoUrl(pr.headRepo);
+    await this.locked(() => this.deps.git.ensureRemote(name, url));
     return name;
   }
 

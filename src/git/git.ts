@@ -18,6 +18,8 @@ export interface GitApi {
   fetch(branch: string, remote?: string): Promise<void>;
   /** Adds the remote `name` pointing at `url`, or updates its URL when it exists. */
   ensureRemote(name: string, url: string): Promise<void>;
+  /** URL of the GitHub repository `owner/name`, over the same transport as the clone's remote. */
+  repoUrl(slug: string): Promise<string>;
   ensureWorktree(request: WorktreeRequest): Promise<void>;
   removeWorktree(path: string): Promise<void>;
   /** True when `file` (relative to `cwd`) is tracked by git. */
@@ -76,9 +78,28 @@ export class Git implements GitApi {
     return parseRepoSlug(await this.git(['remote', 'get-url', this.remote]));
   }
 
+  async repoUrl(slug: string): Promise<string> {
+    const origin = await this.git(['remote', 'get-url', this.remote]);
+    const ssh = /^ssh:\/\/([^/]+)\//.exec(origin);
+    if (ssh) return `ssh://${ssh[1]}/${slug}.git`;
+    const scp = /^([^/:\s]+@[^/:\s]+):/.exec(origin);
+    if (scp) return `${scp[1]}:${slug}.git`;
+    return `https://github.com/${slug}.git`;
+  }
+
   async ensureRemote(name: string, url: string): Promise<void> {
     const remotes = (await this.git(['remote'])).split(/\r?\n/);
-    await this.git(remotes.includes(name) ? ['remote', 'set-url', name, url] : ['remote', 'add', name, url]);
+    if (!remotes.includes(name)) {
+      await this.git(['remote', 'add', name, url]);
+      return;
+    }
+    await this.git(['remote', 'set-url', name, url]);
+    // A push URL takes precedence over the fetch URL for pushes; clear any stale one. Exit code 5 means none was set.
+    await this.runner({
+      command: 'git',
+      args: ['config', '--unset-all', `remote.${name}.pushurl`],
+      cwd: this.repoRoot,
+    });
   }
 
   async fetch(branch: string, remote = this.remote): Promise<void> {
