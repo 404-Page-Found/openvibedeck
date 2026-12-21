@@ -82,8 +82,10 @@ export class Git implements GitApi {
     const origin = await this.git(['remote', 'get-url', '--push', this.remote]);
     const ssh = /^ssh:\/\/([^/]+)\//.exec(origin);
     if (ssh) return `ssh://${ssh[1]}/${slug}.git`;
-    const scp = /^([^/:\s]+@[^/:\s]+):/.exec(origin);
+    const scp = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:\/\/)((?:[^/:\s@]+@)?[^/:\s@]{2,}):/.exec(origin);
     if (scp) return `${scp[1]}:${slug}.git`;
+    const https = /^https:\/\/(?:[^/@]+@)?([^/]+)\//.exec(origin);
+    if (https) return `https://${https[1]}/${slug}.git`;
     return `https://github.com/${slug}.git`;
   }
 
@@ -95,11 +97,14 @@ export class Git implements GitApi {
     }
     await this.git(['remote', 'set-url', name, url]);
     // A push URL takes precedence over the fetch URL for pushes; clear any stale one. Exit code 5 means none was set.
-    await this.runner({
+    const unset = await this.runner({
       command: 'git',
       args: ['config', '--unset-all', `remote.${name}.pushurl`],
       cwd: this.repoRoot,
     });
+    if (unset.code !== 0 && unset.code !== 5) {
+      throw new Error(`Could not clear the push URL of remote ${name}: ${unset.stderr.trim()}`);
+    }
   }
 
   async fetch(branch: string, remote = this.remote): Promise<void> {

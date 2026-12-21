@@ -161,6 +161,10 @@ describe('Git (integration)', () => {
     expect(await new Git(spawnRunner, clone, 'ssh-mirror').repoUrl('octo/app')).toBe(
       'ssh://git@example.com:2222/octo/app.git',
     );
+    run(clone, 'remote', 'add', 'userless', 'github.com:acme/app.git');
+    expect(await new Git(spawnRunner, clone, 'userless').repoUrl('octo/app')).toBe('github.com:octo/app.git');
+    run(clone, 'remote', 'add', 'ghes', 'https://user@ghes.example.com/acme/app.git');
+    expect(await new Git(spawnRunner, clone, 'ghes').repoUrl('octo/app')).toBe('https://ghes.example.com/octo/app.git');
     expect(await git.repoUrl('octo/app')).toBe('https://github.com/octo/app.git');
   });
 
