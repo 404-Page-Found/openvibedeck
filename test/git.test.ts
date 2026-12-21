@@ -163,6 +163,8 @@ describe('Git (integration)', () => {
     );
     run(clone, 'remote', 'add', 'userless', 'github.com:acme/app.git');
     expect(await new Git(spawnRunner, clone, 'userless').repoUrl('octo/app')).toBe('github.com:octo/app.git');
+    run(clone, 'remote', 'add', 'one-letter', 'a:acme/app.git');
+    expect(await new Git(spawnRunner, clone, 'one-letter').repoUrl('octo/app')).toBe('a:octo/app.git');
     run(clone, 'remote', 'add', 'ghes', 'https://user@ghes.example.com/acme/app.git');
     expect(await new Git(spawnRunner, clone, 'ghes').repoUrl('octo/app')).toBe('https://ghes.example.com/octo/app.git');
     expect(await git.repoUrl('octo/app')).toBe('https://github.com/octo/app.git');

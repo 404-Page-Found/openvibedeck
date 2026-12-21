@@ -82,7 +82,7 @@ export class Git implements GitApi {
     const origin = await this.git(['remote', 'get-url', '--push', this.remote]);
     const ssh = /^ssh:\/\/([^/]+)\//.exec(origin);
     if (ssh) return `ssh://${ssh[1]}/${slug}.git`;
-    const scp = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:\/\/)((?:[^/:\s@]+@)?[^/:\s@]{2,}):/.exec(origin);
+    const scp = /^(?![a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?![a-zA-Z]:[\\/])((?:[^/:\s@]+@)?[^/:\s@]+):/.exec(origin);
     if (scp) return `${scp[1]}:${slug}.git`;
     const https = /^https:\/\/(?:[^/@]+@)?([^/]+)\//.exec(origin);
     if (https) return `https://${https[1]}/${slug}.git`;
