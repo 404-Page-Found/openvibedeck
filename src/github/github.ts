@@ -86,6 +86,12 @@ interface RawThreads {
   };
 }
 
+interface RawThreadCounts {
+  data?: {
+    repository?: Record<string, { reviewThreads?: { nodes?: { isResolved?: boolean }[] } | null } | null>;
+  };
+}
+
 interface RawThreadCommentsPage {
   data?: { node?: { comments?: RawThreadComments } };
 }
@@ -269,7 +275,27 @@ export class GitHub implements GitHubApi {
       '--json',
       PR_LIST_FIELDS,
     ]);
-    return raw.map(toPullRequest);
+    const threadCounts = await this.unresolvedThreadCounts(repo, raw.map((pr) => pr.number));
+    return raw.map((pr) => ({ ...toPullRequest(pr), unresolvedThreads: threadCounts.get(pr.number) }));
+  }
+
+  /** Unresolved thread counts for several PRs in a single GraphQL request. */
+  private async unresolvedThreadCounts(repo: string, numbers: number[]): Promise<Map<number, number>> {
+    const counts = new Map<number, number>();
+    if (numbers.length === 0) return counts;
+    const [owner = '', name = ''] = repo.split('/');
+    const fields = numbers
+      .map((number) => `pr${number}: pullRequest(number:${number}){reviewThreads(first:100){nodes{isResolved}}}`)
+      .join(' ');
+    const raw = await this.graphql<RawThreadCounts>(
+      `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`,
+      { owner, name },
+    );
+    for (const number of numbers) {
+      const nodes = raw.data?.repository?.[`pr${number}`]?.reviewThreads?.nodes;
+      if (nodes) counts.set(number, nodes.filter((thread) => thread.isResolved === false).length);
+    }
+    return counts;
   }
 
   async getPullRequest(repo: string, number: number): Promise<PullRequestDetail> {

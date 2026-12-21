@@ -34,6 +34,9 @@ const CHECK_STYLE: Record<CheckStatus, { label: string; color: string }> = {
   none: { label: '-', color: 'gray' },
 };
 
+const threadCountLabel = (count: number | undefined): string => (count ? `${count} open` : '-');
+const threadCountColor = (count: number | undefined): string => (count ? 'yellow' : 'gray');
+
 /** Re-renders (throttled) when the deck changes, and once a second for timers. */
 function useDeckUpdates(deck: Deck): void {
   const [, setTick] = useState(0);
@@ -293,7 +296,7 @@ export function App({
     body = (
       <Pane title={`Pull requests · ${scope} · ${hint}`} grow>
         <Text color="gray" wrap="truncate">
-          {`  ${pad('#', 7)}${pad('review', 10)}${pad('checks', 9)}title`}
+          {`  ${pad('#', 7)}${pad('review', 10)}${pad('checks', 9)}${pad('threads', 9)}title`}
         </Text>
         <Rows<PullRequest>
           items={pullRequests}
@@ -306,7 +309,8 @@ export function App({
               {pad(`#${pr.number}`, 7)}
               <Text color={REVIEW_STYLE[pr.reviewState].color}>{pad(REVIEW_STYLE[pr.reviewState].label, 10)}</Text>
               <Text color={CHECK_STYLE[pr.checkStatus].color}>{pad(CHECK_STYLE[pr.checkStatus].label, 9)}</Text>
-              {truncate(cleanLine(pr.title), Math.max(10, width - 75))}
+              <Text color={threadCountColor(pr.unresolvedThreads)}>{pad(threadCountLabel(pr.unresolvedThreads), 9)}</Text>
+              {truncate(cleanLine(pr.title), Math.max(10, width - 84))}
               <Text color="gray">
                 {'  '}@{cleanLine(pr.author)}
                 {pr.isDraft ? '  draft' : ''}

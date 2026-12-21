@@ -133,6 +133,33 @@ describe('GitHub client', () => {
     expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(3);
   });
 
+  it('adds unresolved thread counts to listed PRs with one batched GraphQL request', async () => {
+    const { runner, calls } = fakeRunner((spec) =>
+      spec.args[0] === 'api'
+        ? {
+            stdout: JSON.stringify({
+              data: {
+                repository: {
+                  pr1: { reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] } },
+                  pr2: { reviewThreads: { nodes: [{ isResolved: true }] } },
+                },
+              },
+            }),
+          }
+        : {
+            stdout: JSON.stringify([
+              { number: 1, title: 'A', headRefName: 'a', baseRefName: 'main', url: 'u1' },
+              { number: 2, title: 'B', headRefName: 'b', baseRefName: 'main', url: 'u2' },
+            ]),
+          },
+    );
+    const prs = await new GitHub(runner).listPullRequests('acme/app', 50);
+
+    expect(prs.map((pr) => pr.unresolvedThreads)).toEqual([2, 0]);
+    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(1);
+    expect(calls.find((call) => call.args[0] === 'api')?.args).toContain('owner=acme');
+  });
+
   it('keeps only unresolved review threads', async () => {
     const { runner } = fakeRunner((spec) =>
       spec.args[0] === 'api'
