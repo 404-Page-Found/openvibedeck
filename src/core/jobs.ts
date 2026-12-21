@@ -220,13 +220,10 @@ export class JobRunner {
       );
       declaredThreadIds = await readDeclaredThreadIds(join(path, RESOLVED_FILE));
     } finally {
-      try {
-        for (const file of RESERVED_FILES) {
-          await rm(join(path, file), { force: true, recursive: true });
-        }
-      } finally {
-        await rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
-      }
+      await Promise.all(
+        RESERVED_FILES.map((file) => rm(join(path, file), { force: true, recursive: true }).catch(() => undefined)),
+      );
+      await rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
     }
     if (result.status === 'cancelled') return { failure: { status: 'cancelled', message: result.message }, declaredThreadIds: [] };
     if (result.status === 'failure') return { failure: { status: 'failed', message: result.message }, declaredThreadIds: [] };
