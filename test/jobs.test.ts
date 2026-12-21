@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -320,6 +320,21 @@ describe('JobRunner: driving a pull request', () => {
     expect(outcome).toEqual({ status: 'failed', message: 'Claude Code exited with code 2' });
     expect(events.some((event) => event.startsWith('push'))).toBe(false);
     expect(events.some((event) => event.startsWith('resolve'))).toBe(false);
+  });
+
+  it('reports the declaration read error when the agent leaves a directory in its place', async () => {
+    const { jobs, context } = setup({
+      ahead: 1,
+      agent: (spec) => {
+        mkdirSync(join(spec.cwd ?? '', RESOLVED_FILE));
+        return {};
+      },
+    });
+
+    const outcome = await jobs.run({ kind: 'pr', number: 12, agentId: 'claude-code' }, context);
+
+    expect(outcome).toMatchObject({ status: 'failed', message: expect.stringContaining('EISDIR: illegal operation on a directory, read') });
+    expect(events.some((event) => event.startsWith('push'))).toBe(false);
   });
 
   it('does not resolve anything when no commit was pushed', async () => {
