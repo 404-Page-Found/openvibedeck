@@ -14,8 +14,8 @@ concurrency: 2
 
 # PR driving mode.
 #   manual: browse the filtered PR list and add PRs to the queue yourself.
-#   auto:   PRs matching filters.pullRequests are queued automatically; fork PRs are skipped, and a
-#           PR is queued again only for a new review or failing checks (see maxAutoAttempts).
+#   auto:   PRs matching filters.pullRequests are queued automatically, except fork PRs, which are
+#           only driven manually; a PR is queued again only for a new review or failing checks (see maxAutoAttempts).
 mode: manual
 
 # How often issues and PRs are reloaded from GitHub.

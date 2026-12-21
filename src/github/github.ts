@@ -54,6 +54,9 @@ interface RawPullRequest extends RawIssue {
   baseRefName: string;
   headRefOid?: string;
   isCrossRepository?: boolean;
+  headRepository?: { name?: string } | null;
+  headRepositoryOwner?: RawActor | null;
+  maintainerCanModify?: boolean;
   latestReviews?: RawReview[] | null;
   comments?: { author?: RawActor | null; body?: string }[] | null;
 }
@@ -320,10 +323,14 @@ export class GitHub implements GitHubApi {
         '--repo',
         repo,
         '--json',
-        `${PR_LIST_FIELDS},body,comments`,
+        `${PR_LIST_FIELDS},body,comments,headRepository,headRepositoryOwner,maintainerCanModify`,
       ]),
       this.unresolvedThreads(owner, name, number),
     ]);
+    const headRepo =
+      raw.isCrossRepository && raw.headRepository?.name && raw.headRepositoryOwner?.login
+        ? `${raw.headRepositoryOwner.login}/${raw.headRepository.name}`
+        : undefined;
     const toComment = (comment: { author?: RawActor | null; body?: string }): Comment => ({
       author: login(comment.author),
       body: comment.body ?? '',
@@ -336,6 +343,8 @@ export class GitHub implements GitHubApi {
     }));
     return {
       ...toPullRequest(raw),
+      headRepo,
+      maintainerCanModify: raw.maintainerCanModify ?? false,
       body: raw.body ?? '',
       checks: (raw.statusCheckRollup ?? []).map(toCheckInfo),
       reviews: (raw.latestReviews ?? []).map((review) => ({

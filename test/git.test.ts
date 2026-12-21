@@ -138,6 +138,18 @@ describe('Git (integration)', () => {
     expect(run(single, 'rev-parse', '--verify', 'origin/feature')).toMatch(/^[0-9a-f]{40}/);
   });
 
+  it('fetches a branch from a named fork remote, updating its URL when it already exists', async () => {
+    const fork = join(base, 'fork.git');
+    run(base, 'init', '--bare', fork);
+    run(clone, 'push', fork, 'origin/main:refs/heads/fork-feature');
+
+    await git.ensureRemote('ovd-fork-octo-app', fork);
+    await git.ensureRemote('ovd-fork-octo-app', fork);
+    await git.fetch('fork-feature', 'ovd-fork-octo-app');
+    expect(run(clone, 'rev-parse', '--verify', 'ovd-fork-octo-app/fork-feature')).toMatch(/^[0-9a-f]{40}/);
+    expect(run(clone, 'remote', 'get-url', 'ovd-fork-octo-app')).toBe(fork);
+  });
+
   it('reports tracked files and excludes a pattern locally, once', async () => {
     const path = join(base, 'worktrees', 'issue-5');
     await git.ensureWorktree({ path, branch: 'ovd/issue-5', startPoint: 'origin/main', reset: false });

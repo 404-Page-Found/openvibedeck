@@ -182,10 +182,6 @@ export function App({
     } else if (view === 'prs') {
       const pr = pullRequests[cursor];
       if (!pr) return;
-      if (pr.isFork) {
-        setNotice(`PR #${pr.number} comes from a fork and cannot be driven`);
-        return;
-      }
       const status = deck.queue.get(pullRequestKey(pr.number))?.status;
       if (status === 'queued' || status === 'running') {
         setNotice(`PR #${pr.number} is already ${status}`);

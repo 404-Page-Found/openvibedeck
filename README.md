@@ -106,8 +106,9 @@ with their state, and streams the selected task's agent log.
 
 The PR's head branch is checked out in a fresh worktree, and the agent gets the failing
 checks, unresolved review threads, reviews and conversation. Afterwards `ovd` commits and
-pushes to the PR branch; "no changes were needed" counts as success. PRs from forks are
-listed but cannot be driven.
+pushes to the PR branch; "no changes were needed" counts as success. PRs from forks can be
+driven when the fork's owner allows edits from maintainers ("Allow edits from maintainers");
+`ovd` then pushes to the fork's head branch, otherwise the job fails before the agent runs.
 
 The agent lists the IDs of the review threads it fixed in `.ovd-resolved.txt` (one per
 line, deleted and excluded from commits like `.ovd-task.md`). After a successful push,
@@ -118,8 +119,8 @@ did not list stay open, and the agent explains them in its final reply.
 
 - **Manual** (default): the Pull requests view lists the PRs matching
   `filters.pullRequests`; press `Enter` to add one to the queue.
-- **Auto**: after each refresh, every matching PR is queued, except PRs from forks. A PR
-  is driven once, then again only when a review submitted after the last run started
+- **Auto**: after each refresh, every matching PR is queued, except PRs from forks (they are
+  never auto-driven). A PR is driven once, then again only when a review submitted after the last run started
   appears or its checks are failing, up to `maxAutoAttempts` times per session. A
   cancelled run counts as an attempt, so cancelling a PR does not queue it straight
   back. This memory is not persisted, so restarting `ovd` drives matching PRs again.
@@ -276,7 +277,7 @@ npm run build
 ## Limitations
 
 - One repository per `ovd` instance, and the remote must be named `origin`.
-- PRs from forks cannot be driven.
+- PRs from forks are driven manually only, and only when maintainers may push to them.
 - Queue state and auto-mode history are in memory only.
 
 ## License

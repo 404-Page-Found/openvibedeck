@@ -14,7 +14,10 @@ export interface WorktreeRequest {
 
 /** The git operations jobs need. Implemented by `Git`, faked in tests. */
 export interface GitApi {
-  fetch(branch: string): Promise<void>;
+  /** Fetches `branch` from `remote`, defaulting to the clone's remote. */
+  fetch(branch: string, remote?: string): Promise<void>;
+  /** Adds the remote `name` pointing at `url`, or updates its URL when it exists. */
+  ensureRemote(name: string, url: string): Promise<void>;
   ensureWorktree(request: WorktreeRequest): Promise<void>;
   removeWorktree(path: string): Promise<void>;
   /** True when `file` (relative to `cwd`) is tracked by git. */
@@ -25,7 +28,8 @@ export interface GitApi {
   commitAll(cwd: string, message: string): Promise<boolean>;
   /** Number of commits on HEAD that are not on `base`. */
   aheadCount(cwd: string, base: string): Promise<number>;
-  push(cwd: string, remoteBranch: string): Promise<void>;
+  /** Pushes HEAD to `remoteBranch` on `remote`, defaulting to the clone's remote. */
+  push(cwd: string, remoteBranch: string, remote?: string): Promise<void>;
 }
 
 /** Extracts `owner/name` from a git remote URL (https, ssh or scp-like). */
@@ -72,10 +76,15 @@ export class Git implements GitApi {
     return parseRepoSlug(await this.git(['remote', 'get-url', this.remote]));
   }
 
-  async fetch(branch: string): Promise<void> {
+  async ensureRemote(name: string, url: string): Promise<void> {
+    const remotes = (await this.git(['remote'])).split(/\r?\n/);
+    await this.git(remotes.includes(name) ? ['remote', 'set-url', name, url] : ['remote', 'add', name, url]);
+  }
+
+  async fetch(branch: string, remote = this.remote): Promise<void> {
     // An explicit destination keeps the remote-tracking ref current even in
     // single-branch clones, whose configured refspec does not cover `branch`.
-    await this.git(['fetch', this.remote, `+refs/heads/${branch}:refs/remotes/${this.remote}/${branch}`]);
+    await this.git(['fetch', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`]);
   }
 
   private async branchExists(branch: string): Promise<boolean> {
@@ -161,7 +170,7 @@ export class Git implements GitApi {
     return Number(await this.git(['rev-list', '--count', `${base}..HEAD`], cwd));
   }
 
-  async push(cwd: string, remoteBranch: string): Promise<void> {
-    await this.git(['push', this.remote, `HEAD:refs/heads/${remoteBranch}`], cwd);
+  async push(cwd: string, remoteBranch: string, remote = this.remote): Promise<void> {
+    await this.git(['push', remote, `HEAD:refs/heads/${remoteBranch}`], cwd);
   }
 }

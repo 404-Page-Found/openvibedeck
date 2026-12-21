@@ -50,6 +50,10 @@ export interface ReviewThread {
 }
 
 export interface PullRequestDetail extends PullRequest {
+  /** `owner/name` of the head repository when it is a fork that still exists. */
+  headRepo?: string;
+  /** Whether base-repository maintainers may push to the head branch of a fork. */
+  maintainerCanModify?: boolean;
   body: string;
   checks: CheckInfo[];
   /** Latest review per reviewer. */
