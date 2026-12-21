@@ -153,11 +153,24 @@ describe('GitHub client', () => {
             ]),
           },
     );
-    const prs = await new GitHub(runner).listPullRequests('acme/app', 50);
+    const counts = await new GitHub(runner).unresolvedThreadCounts('acme/app', [1, 2]);
 
-    expect(prs.map((pr) => pr.unresolvedThreads)).toEqual([2, 0]);
+    expect([...counts]).toEqual([
+      [1, 2],
+      [2, 0],
+    ]);
     expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(1);
     expect(calls.find((call) => call.args[0] === 'api')?.args).toContain('owner=acme');
+  });
+
+  it('lists PRs without fetching thread counts', async () => {
+    const { runner, calls } = fakeRunner(() => ({
+      stdout: JSON.stringify([{ number: 1, title: 'A', headRefName: 'a', baseRefName: 'main', url: 'u1' }]),
+    }));
+    const prs = await new GitHub(runner).listPullRequests('acme/app', 50);
+
+    expect(prs[0]?.unresolvedThreads).toBeUndefined();
+    expect(calls.filter((call) => call.args[0] === 'api')).toHaveLength(0);
   });
 
   it('keeps only unresolved review threads', async () => {

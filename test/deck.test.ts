@@ -70,6 +70,32 @@ describe('Deck', () => {
     expect(deck.filteredPullRequests().map((item) => item.number)).toEqual([90, 5]);
   });
 
+  it('loads thread counts once per refresh and keeps the lists when the count lookup fails', async () => {
+    const { deck } = setup({ filters: { pullRequests: { labels: ['agent'] } } }, []);
+    const options = (deck as unknown as { options: DeckOptions }).options;
+    options.github.listPullRequests = async (_repo, _limit, query) => (query ? [pr(5)] : [pr(100), pr(90)]);
+    let countCalls = 0;
+    options.github.unresolvedThreadCounts = async () => {
+      countCalls += 1;
+      return new Map([[100, 3]]);
+    };
+
+    await deck.refresh();
+    expect(countCalls).toBe(1);
+    expect(deck.pullRequests.map((item) => [item.number, item.unresolvedThreads])).toEqual([
+      [100, 3],
+      [90, undefined],
+      [5, undefined],
+    ]);
+
+    options.github.unresolvedThreadCounts = async () => {
+      throw new Error('graphql down');
+    };
+    await deck.refresh();
+    expect(deck.error).toBeUndefined();
+    expect(deck.pullRequests.map((item) => item.number)).toEqual([100, 90, 5]);
+  });
+
   it('manual mode queues nothing until the user adds a PR', async () => {
     const { deck, ran } = setup({ ...autoConfig, mode: 'manual' }, [pr(1), pr(2)]);
     await deck.refresh();

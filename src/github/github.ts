@@ -275,12 +275,11 @@ export class GitHub implements GitHubApi {
       '--json',
       PR_LIST_FIELDS,
     ]);
-    const threadCounts = await this.unresolvedThreadCounts(repo, raw.map((pr) => pr.number));
-    return raw.map((pr) => ({ ...toPullRequest(pr), unresolvedThreads: threadCounts.get(pr.number) }));
+    return raw.map(toPullRequest);
   }
 
   /** Unresolved thread counts for several PRs in a single GraphQL request. */
-  private async unresolvedThreadCounts(repo: string, numbers: number[]): Promise<Map<number, number>> {
+  async unresolvedThreadCounts(repo: string, numbers: number[]): Promise<Map<number, number>> {
     const counts = new Map<number, number>();
     if (numbers.length === 0) return counts;
     const [owner = '', name = ''] = repo.split('/');

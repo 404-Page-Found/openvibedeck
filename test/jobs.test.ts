@@ -88,6 +88,7 @@ function setup(options: {
     listIssues: async () => [issue],
     getIssue: async () => issue,
     listPullRequests: async () => [pullRequest],
+    unresolvedThreadCounts: async () => new Map(),
     getPullRequest: async () => pullRequest,
     findPullRequestForBranch: async () => options.existingPullRequest,
     createPullRequest: async (_repo, pr) => {
