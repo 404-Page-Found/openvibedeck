@@ -34,6 +34,7 @@ export const miniSweAgent: AgentAdapter = {
         ...(config ? ['--config', config] : []),
       ],
       cwd,
+      needsConsole: true,
     };
   },
   async verify(context) {
