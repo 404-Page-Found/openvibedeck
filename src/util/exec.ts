@@ -135,7 +135,13 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
   });
   if (signal?.aborted) return { code: null, stdout: '', stderr: '' };
   const env = mergeWindowsEnv(spec.env);
-  const child = spawnPty(resolveWindowsCommand(spec.command, env), spec.args, {
+  const executable = resolveWindowsCommand(spec.command, env);
+  if (/\.(cmd|bat)$/i.test(executable)) {
+    throw new Error(
+      `${spec.command} resolves to a batch file, which cannot run under a pseudo-console; set command to the executable`,
+    );
+  }
+  const child = spawnPty(executable, spec.args, {
     name: 'xterm-256color',
     cols: 200,
     rows: 50,
