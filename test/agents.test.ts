@@ -132,6 +132,7 @@ describe('adapter command construction', () => {
       command: 'mini',
       args: ['--task', PROMPT, '--yolo', '--exit-immediately'],
       cwd: CWD,
+      needsConsole: true,
     });
     expect(build(miniSweAgent, { model: 'claude-sonnet', config: 'mini.yaml' }).args).toEqual([
       '--task',
