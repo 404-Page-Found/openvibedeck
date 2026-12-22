@@ -102,8 +102,9 @@ with their state, and streams the selected task's agent log.
    the branch and opens a PR that closes the issue. If the agent changed nothing, the
    task fails.
 4. The worktree is removed on success. On failure or cancel it is kept, and a retry
-   continues from it. `ovd` only ever deletes worktrees through git: a directory in the
-   way that is not a worktree of the clone makes the task fail instead of being removed.
+   continues from it. `ovd` only ever deletes worktrees through git, except a linked worktree
+   that git left half-removed (its `.git` file is gone and it is not locked). A directory in
+   the way that is not a worktree of the clone makes the task fail instead of being removed.
 
 ### What happens to a PR
 

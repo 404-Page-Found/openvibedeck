@@ -130,6 +130,32 @@ describe('Git (integration)', () => {
     expect(existsSync(path)).toBe(false);
   });
 
+  it('removes a half-removed worktree whose .git file is gone', async () => {
+    const path = join(base, 'worktrees', 'issue-6');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-6', startPoint: 'origin/main', reset: false });
+    rmSync(join(path, '.git'));
+    writeFileSync(join(path, 'leftover.txt'), 'left behind\n');
+
+    await git.removeWorktree(path);
+    expect(existsSync(path)).toBe(false);
+    expect(run(clone, 'worktree', 'list')).not.toContain('issue-6');
+  });
+
+  it('never deletes the main working tree or a different repository at a worktree path', async () => {
+    await expect(git.removeWorktree(clone)).rejects.toThrow();
+    expect(existsSync(join(clone, '.git'))).toBe(true);
+    expect(existsSync(join(clone, 'README.md'))).toBe(true);
+
+    const path = join(base, 'worktrees', 'issue-7');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-7', startPoint: 'origin/main', reset: false });
+    rmSync(join(path, '.git'));
+    mkdirSync(join(path, '.git'));
+    writeFileSync(join(path, '.git', 'config'), 'precious\n');
+
+    await expect(git.removeWorktree(path)).rejects.toThrow();
+    expect(readFileSync(join(path, '.git', 'config'), 'utf8')).toBe('precious\n');
+  });
+
   it('fetches a branch into its remote-tracking ref in a single-branch clone', async () => {
     run(clone, 'push', 'origin', 'origin/main:refs/heads/feature');
     const single = join(base, 'single');
