@@ -308,6 +308,7 @@ export function App({
               <Text color={threadCountColor(pr.unresolvedThreads)}>{pad(threadCountLabel(pr.unresolvedThreads), 9)}</Text>
               <Text color="red">{pad(pr.hasMergeConflicts ? 'merge conflicts' : '', 16)}</Text>
               <QueueBadge task={deck.queue.get(pullRequestKey(pr.number))} />
+              {' '}
               {truncate(cleanLine(pr.title), Math.max(10, width - 100))}
               <Text color="gray">
                 {'  '}@{cleanLine(pr.author)}
