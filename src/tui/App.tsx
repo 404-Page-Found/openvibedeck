@@ -292,7 +292,7 @@ export function App({
     body = (
       <Pane title={`Pull requests · ${scope} · ${hint}`} grow>
         <Text color="gray" wrap="truncate">
-          {`  ${pad('#', 7)}${pad('review', 10)}${pad('checks', 9)}${pad('threads', 9)}title`}
+          {`  ${pad('#', 7)}${pad('review', 10)}${pad('checks', 9)}${pad('threads', 9)}${pad('conflicts', 16)}title`}
         </Text>
         <Rows<PullRequest>
           items={pullRequests}
@@ -306,13 +306,15 @@ export function App({
               <Text color={REVIEW_STYLE[pr.reviewState].color}>{pad(REVIEW_STYLE[pr.reviewState].label, 10)}</Text>
               <Text color={CHECK_STYLE[pr.checkStatus].color}>{pad(CHECK_STYLE[pr.checkStatus].label, 9)}</Text>
               <Text color={threadCountColor(pr.unresolvedThreads)}>{pad(threadCountLabel(pr.unresolvedThreads), 9)}</Text>
-              {truncate(cleanLine(pr.title), Math.max(10, width - 84))}
+              <Text color="red">{pad(pr.hasMergeConflicts ? 'merge conflicts' : '', 16)}</Text>
+              <QueueBadge task={deck.queue.get(pullRequestKey(pr.number))} />
+              {' '}
+              {truncate(cleanLine(pr.title), Math.max(10, width - 100))}
               <Text color="gray">
                 {'  '}@{cleanLine(pr.author)}
                 {pr.isDraft ? '  draft' : ''}
                 {pr.isFork ? '  fork' : ''}
               </Text>
-              <QueueBadge task={deck.queue.get(pullRequestKey(pr.number))} />
             </>
           )}
         />
