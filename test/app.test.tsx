@@ -131,7 +131,9 @@ describe('App', () => {
     expect(app.lastFrame()).toContain('merge conflicts');
 
     await press('v');
-    expect(app.lastFrame()).toContain('Pull 2');
+    const pr2Row = app.lastFrame()?.split('\n').find((line) => line.includes('Pull 2'));
+    expect(pr2Row).toBeDefined();
+    expect(pr2Row).not.toContain('merge conflicts');
 
     await press('\r');
     expect(deck.queue.get('pr:2')?.status).toBe('running');
