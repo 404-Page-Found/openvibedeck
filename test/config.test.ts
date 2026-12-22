@@ -109,6 +109,24 @@ describe('config', () => {
     expect((await loadConfig(nested, undefined, [directory])).config.concurrency).toBe(7);
   });
 
+  it('reads the per-repository config from the user directory, ahead of legacy project files', async () => {
+    const userDirectory = join(directory, 'user');
+    const repoConfigDirectory = join(userDirectory, 'config', 'acme', 'app');
+    const project = join(directory, 'project');
+    mkdirSync(repoConfigDirectory, { recursive: true });
+    mkdirSync(project);
+    writeFileSync(join(repoConfigDirectory, 'ovd.config.yaml'), 'worktreeDir: work/trees\nconcurrency: 6\n');
+    writeFileSync(join(project, 'ovd.config.yaml'), 'concurrency: 4\n');
+
+    const { config, path } = await loadConfig(project, undefined, [], userDirectory, 'acme/app');
+    expect(path).toBe(join(repoConfigDirectory, 'ovd.config.yaml'));
+    expect(config.concurrency).toBe(6);
+    expect(config.worktreeDir).toBe(join(repoConfigDirectory, 'work', 'trees'));
+
+    expect((await loadConfig(project, undefined, [], userDirectory, 'acme/other')).config.concurrency).toBe(4);
+    expect((await loadConfig(project, 'ovd.config.yaml', [], userDirectory, 'acme/app')).config.concurrency).toBe(4);
+  });
+
   it('uses the user config directory only when no project config exists', async () => {
     const userDirectory = join(directory, 'user');
     const project = join(directory, 'project');

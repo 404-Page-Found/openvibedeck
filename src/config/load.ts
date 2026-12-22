@@ -13,20 +13,26 @@ export interface LoadedConfig {
   path?: string;
 }
 
+const REPO_SLUG = /^[^/\s]+\/[^/\s]+$/;
+
 /**
- * Loads `explicitPath` (relative to `directory`), or the first config file found
- * in `directory`, then `fallbackDirectories` (such as the repository root), then
- * `userDirectory` (~/.ovd), or defaults.
+ * Loads `explicitPath` (relative to `directory`). Otherwise uses the first config file found in
+ * `userDirectory`/config/<owner>/<repo> (when `repo` is given), then the legacy locations
+ * `directory` and `fallbackDirectories` (such as the repository root), then `userDirectory`
+ * itself (~/.ovd), or defaults.
  */
 export async function loadConfig(
   directory: string,
   explicitPath?: string,
   fallbackDirectories: string[] = [],
   userDirectory = join(homedir(), '.ovd'),
+  repo?: string,
 ): Promise<LoadedConfig> {
+  const repoDirectories =
+    repo !== undefined && REPO_SLUG.test(repo) ? [join(userDirectory, 'config', ...repo.split('/'))] : [];
   const path = explicitPath
     ? resolve(directory, explicitPath)
-    : [directory, ...fallbackDirectories, userDirectory]
+    : [...repoDirectories, directory, ...fallbackDirectories, userDirectory]
         .flatMap((candidate) => CONFIG_FILE_NAMES.map((name) => join(candidate, name)))
         .find((candidate) => existsSync(candidate));
   if (path === undefined) return { config: parseConfig({}) };
