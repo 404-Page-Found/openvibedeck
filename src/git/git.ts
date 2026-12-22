@@ -123,10 +123,12 @@ export class Git implements GitApi {
   }
 
   /** The worktree of this repository registered at `path`, if there is one. */
-  private async findWorktree(path: string): Promise<{ branch?: string; locked: boolean } | undefined> {
+  private async findWorktree(
+    path: string,
+  ): Promise<{ branch?: string; locked: boolean; main: boolean } | undefined> {
     const wanted = canonical(path);
     const listing = await this.git(['worktree', 'list', '--porcelain']);
-    for (const block of listing.split(/\r?\n\r?\n/)) {
+    for (const [index, block] of listing.split(/\r?\n\r?\n/).entries()) {
       const lines = block.split(/\r?\n/);
       const listed = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
       if (listed === undefined || canonical(listed) !== wanted) continue;
@@ -134,6 +136,8 @@ export class Git implements GitApi {
       return {
         branch: ref?.replace(/^refs\/heads\//, ''),
         locked: lines.some((line) => line === 'locked' || line.startsWith('locked ')),
+        // Git lists the main working tree first.
+        main: index === 0,
       };
     }
     return undefined;
@@ -166,20 +170,25 @@ export class Git implements GitApi {
   async removeWorktree(path: string): Promise<void> {
     if (existsSync(path)) {
       // Only paths registered to this clone are deleted; a path it does not know is left untouched.
-      const worktree = await this.findWorktree(path);
-      if (!worktree) {
+      if (!(await this.findWorktree(path))) {
         throw new Error(`${path} is not a worktree of this repository; refusing to delete it`);
       }
       try {
         await this.git(['worktree', 'remove', '--force', path]);
       } catch (error) {
-        // Windows refuses to delete a directory that a leftover process has as its cwd, and git can
-        // leave it half-removed (its .git file gone) with the registration kept. Locked worktrees stay.
-        if (worktree.locked) throw error;
+        // Git can leave a linked worktree half-removed: its .git file is gone but the registration
+        // remains. Only that state is deleted directly; anything else keeps Git's error.
+        if (!(await this.isHalfRemovedLinkedWorktree(path))) throw error;
         await rm(path, { recursive: true, force: true });
       }
     }
     await this.git(['worktree', 'prune']);
+  }
+
+  /** A registered, unlocked linked worktree whose .git file is missing. Re-reads the lock state right before deletion. */
+  private async isHalfRemovedLinkedWorktree(path: string): Promise<boolean> {
+    const current = await this.findWorktree(path);
+    return current !== undefined && !current.main && !current.locked && !existsSync(join(path, '.git'));
   }
 
   async isTracked(cwd: string, file: string): Promise<boolean> {
