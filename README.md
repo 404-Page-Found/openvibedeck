@@ -183,7 +183,8 @@ put secrets in a committed file).
 | `mini-swe-agent` | `mini --task <prompt> --yolo --exit-immediately --output <file>` | `config` |
 
 On Windows, `mini` runs in a pseudo-console (through the optional `node-pty` dependency),
-because mini 3.x refuses to start when its output is a pipe.
+because mini 3.x refuses to start when its output is a pipe. If `node-pty` failed to
+install, `mini` fails with a "node-pty could not be loaded" error until `npm install` succeeds.
 
 Claude Code defaults to `acceptEdits`, which lets it edit files but not run shell
 commands, so it cannot run tests unless you set `permissionMode: bypassPermissions` or

@@ -62,15 +62,58 @@ function killTree(child: ChildProcess): () => void {
   return () => clearTimeout(timer);
 }
 
-/** Escape sequences and carriage returns that a pseudo-console adds to its output. */
-const TERMINAL_CONTROL = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[@-Z\\-_]|\r/g;
+const ESC = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
 
-/** node-pty does not search PATH on Windows, so find the executable (and its PATHEXT extension) first. */
+/** A complete CSI, OSC (BEL or ST terminated) or two-character escape sequence. Built from strings so the pattern has no literal control characters. */
+const TERMINAL_SEQUENCE = new RegExp(
+  `${ESC}\\[[0-?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}[@-Z\\\\-_]`,
+  'g',
+);
+
+/** A sequence still missing its final bytes at the end of the text. */
+const INCOMPLETE_TAIL = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*|\\][^${BEL}${ESC}]*${ESC}?)?$`);
+
+/**
+ * Strips terminal control sequences from streamed output. A sequence split
+ * across chunks is held back until the next chunk completes it; one still
+ * unfinished when the process exits is dropped.
+ */
+export function createTerminalSanitizer(): { push(chunk: string): string } {
+  let pending = '';
+  return {
+    push(chunk) {
+      const text = (pending + chunk).replace(TERMINAL_SEQUENCE, '');
+      const tail = INCOMPLETE_TAIL.exec(text);
+      pending = tail?.[0] ?? '';
+      return tail ? text.slice(0, tail.index) : text;
+    },
+  };
+}
+
+/** Windows environment names are case-insensitive, so an override replaces an inherited value whatever its casing. */
+function mergeWindowsEnv(overrides: Record<string, string> = {}): Record<string, string> {
+  const merged = { ...process.env } as Record<string, string>;
+  for (const [key, value] of Object.entries(overrides)) {
+    for (const existing of Object.keys(merged)) {
+      if (existing.toUpperCase() === key.toUpperCase()) delete merged[existing];
+    }
+    merged[key] = value;
+  }
+  return merged;
+}
+
+/**
+ * Paths are used as given. A bare name is searched on the configured PATH
+ * first, because node-pty only searches the parent process's PATH.
+ */
 function resolveWindowsCommand(command: string, env: Record<string, string>): string {
-  if (/[\\/]/.test(command) || extname(command)) return command;
+  if (/[\\/]/.test(command)) return command;
   const find = (name: string): string | undefined =>
     Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-  const extensions = (find('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const extensions = extname(command)
+    ? ['']
+    : (find('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
   for (const dir of (find('PATH') ?? '').split(delimiter).filter(Boolean)) {
     for (const extension of extensions) {
       const candidate = join(dir, command + extension);
@@ -82,11 +125,16 @@ function resolveWindowsCommand(command: string, env: Record<string, string>): st
 
 async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promise<ExecResult> {
   const { signal, onOutput, capture = true } = options;
-  if (signal?.aborted) return { code: null, stdout: '', stderr: '' };
-  const { spawn: spawnPty } = await import('node-pty').catch(() => {
-    throw new Error(`${spec.command} needs a Windows pseudo-console, but node-pty is not installed`);
+  if (spec.stdin !== undefined) {
+    throw new Error(`${spec.command} cannot receive stdin when it runs under a pseudo-console`);
+  }
+  const { spawn: spawnPty } = await import('node-pty').catch((error: unknown) => {
+    throw new Error(`${spec.command} needs a Windows pseudo-console, but node-pty could not be loaded`, {
+      cause: error,
+    });
   });
-  const env = { ...process.env, ...spec.env } as Record<string, string>;
+  if (signal?.aborted) return { code: null, stdout: '', stderr: '' };
+  const env = mergeWindowsEnv(spec.env);
   const child = spawnPty(resolveWindowsCommand(spec.command, env), spec.args, {
     name: 'xterm-256color',
     cols: 200,
@@ -104,8 +152,10 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
       spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill());
     };
     signal?.addEventListener('abort', onAbort, { once: true });
+    const sanitizer = createTerminalSanitizer();
     child.onData((data) => {
-      const text = data.replace(TERMINAL_CONTROL, '');
+      const text = sanitizer.push(data);
+      if (text === '') return;
       if (capture) stdout += text;
       onOutput?.(text, 'stdout');
     });
@@ -119,7 +169,6 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
       }
       resolve({ code: exitCode, stdout, stderr: '' });
     });
-    if (spec.stdin !== undefined) child.write(spec.stdin);
   });
 }
 
