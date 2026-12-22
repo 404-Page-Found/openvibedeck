@@ -1,6 +1,6 @@
 {
   "name": "openvibedeck",
-  "version": "2026.12.22",
+  "version": "2026.12.23",
   "description": "Keyboard-driven TUI that turns GitHub issues into pull requests and drives open PRs through review using pluggable coding agents.",
   "license": "MIT",
   "repository": {
