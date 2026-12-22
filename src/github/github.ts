@@ -53,6 +53,7 @@ interface RawPullRequest extends RawIssue {
   headRefName: string;
   baseRefName: string;
   headRefOid?: string;
+  mergeable?: string;
   isCrossRepository?: boolean;
   headRepository?: { name?: string } | null;
   headRepositoryOwner?: RawActor | null;
@@ -100,7 +101,7 @@ interface RawThreadCommentsPage {
 }
 
 const PR_LIST_FIELDS =
-  'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,url,isCrossRepository,latestReviews';
+  'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,mergeable,url,isCrossRepository,latestReviews';
 
 const THREAD_COMMENTS = 'pageInfo{hasNextPage endCursor} nodes{author{login} body}';
 
@@ -184,6 +185,7 @@ export function toPullRequest(raw: RawPullRequest): PullRequest {
     url: raw.url,
     isFork: raw.isCrossRepository ?? false,
     latestReviewAt: reviewTimes.at(-1),
+    hasMergeConflicts: raw.mergeable === 'CONFLICTING',
   };
 }
 

@@ -36,6 +36,7 @@ const pullRequest: PullRequestDetail = {
   headSha: 'abc',
   url: 'https://github.com/acme/app/pull/12',
   isFork: false,
+  hasMergeConflicts: false,
   checks: [{ name: 'unit tests', state: 'failing', url: 'https://ci.test/1' }],
   reviews: [{ author: 'rev', state: 'CHANGES_REQUESTED', body: 'Please handle null.' }],
   comments: [],

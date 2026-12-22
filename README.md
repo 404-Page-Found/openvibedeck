@@ -87,7 +87,7 @@ Options: `--config <path>`, `--repo <owner/name>`, `--agent <id>`, `--mode auto|
 | `q`, `Ctrl+C` | Cancel running agents and quit |
 
 The header shows the mode, the agent, and running/waiting counts. The Pull requests view
-shows each PR's review state, check status, unresolved review thread count and queue status. The Queue view lists tasks
+shows each PR's review state, check status, unresolved review thread count, merge conflicts and queue status. The Queue view lists tasks
 with their state, and streams the selected task's agent log.
 
 ### What happens to an issue

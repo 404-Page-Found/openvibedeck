@@ -41,6 +41,7 @@ describe('GitHub data mapping', () => {
         headRefName: 'fix',
         baseRefName: 'main',
         headRefOid: 'sha1',
+        mergeable: 'CONFLICTING',
         url: 'https://github.com/acme/app/pull/4',
         isCrossRepository: true,
         latestReviews: [
@@ -63,7 +64,15 @@ describe('GitHub data mapping', () => {
       url: 'https://github.com/acme/app/pull/4',
       isFork: true,
       latestReviewAt: '2026-01-09T00:00:00Z',
+      hasMergeConflicts: true,
     });
+  });
+
+  it('flags only pull requests that GitHub reports as conflicting', () => {
+    const raw = { number: 4, title: 'Fix', headRefName: 'fix', baseRefName: 'main', url: 'u' };
+    expect(toPullRequest({ ...raw, mergeable: 'MERGEABLE' }).hasMergeConflicts).toBe(false);
+    expect(toPullRequest({ ...raw, mergeable: 'UNKNOWN' }).hasMergeConflicts).toBe(false);
+    expect(toPullRequest({ ...raw }).hasMergeConflicts).toBe(false);
   });
 });
 
@@ -90,7 +99,7 @@ describe('GitHub client', () => {
       'pr', 'list', '--repo', 'acme/app', '--state', 'open', '--limit', '50',
       '--author', 'alice', '--label', 'a', '--label', 'b', '--base', 'main',
       '--json',
-      'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,url,isCrossRepository,latestReviews',
+      'number,title,author,labels,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,mergeable,url,isCrossRepository,latestReviews',
     ]);
   });
 

@@ -28,6 +28,7 @@ const pullRequest = (number: number, labels: string[]): PullRequest => ({
   headSha: 's',
   url: `https://github.com/acme/app/pull/${number}`,
   isFork: false,
+  hasMergeConflicts: false,
 });
 
 const tick = (milliseconds = 120) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -39,7 +40,7 @@ async function setup(openUrl: (url: string) => Promise<void> = async () => undef
     repo: 'acme/app',
     github: {
       listIssues: async () => [issue],
-      listPullRequests: async () => [pullRequest(1, ['agent']), pullRequest(2, [])],
+      listPullRequests: async () => [{ ...pullRequest(1, ['agent']), hasMergeConflicts: true }, pullRequest(2, [])],
     } as unknown as GitHubApi,
     runJob: (_payload, { log, signal }) =>
       new Promise<TaskOutcome>((resolve) => {
@@ -127,6 +128,7 @@ describe('App', () => {
     expect(app.lastFrame()).not.toContain('Pull 2');
     expect(app.lastFrame()).toContain('changes');
     expect(app.lastFrame()).toContain('failing');
+    expect(app.lastFrame()).toContain('merge conflicts');
 
     await press('v');
     expect(app.lastFrame()).toContain('Pull 2');

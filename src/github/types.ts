@@ -26,6 +26,8 @@ export interface PullRequest {
   isFork: boolean;
   /** ISO timestamp of the most recent submitted review, if any. */
   latestReviewAt?: string;
+  /** True when GitHub reports the head branch cannot be merged cleanly into the base. */
+  hasMergeConflicts: boolean;
   /** Unresolved inline review threads, counted over the first 100 threads; set by `Deck.refresh`. */
   unresolvedThreads?: number;
 }

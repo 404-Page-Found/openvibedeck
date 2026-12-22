@@ -16,6 +16,7 @@ const pr = (overrides: Partial<PullRequest> = {}): PullRequest => ({
   headSha: 'abc',
   url: 'https://github.com/acme/app/pull/1',
   isFork: false,
+  hasMergeConflicts: false,
   ...overrides,
 });
 

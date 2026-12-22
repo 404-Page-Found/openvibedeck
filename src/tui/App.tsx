@@ -312,6 +312,7 @@ export function App({
                 {pr.isDraft ? '  draft' : ''}
                 {pr.isFork ? '  fork' : ''}
               </Text>
+              {pr.hasMergeConflicts ? <Text color="red">{'  merge conflicts'}</Text> : null}
               <QueueBadge task={deck.queue.get(pullRequestKey(pr.number))} />
             </>
           )}
