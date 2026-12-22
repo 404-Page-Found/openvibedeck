@@ -153,11 +153,19 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
   });
 
   let stdout = '';
-  const killPtyTree = (): void => {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill());
-  };
+  const killPtyTree = (): Promise<void> =>
+    new Promise<void>((done) => {
+      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      killer.on('error', () => {
+        child.kill();
+        done();
+      });
+      killer.on('close', () => done());
+    });
   return new Promise<ExecResult>((resolve) => {
-    const onAbort = (): void => killPtyTree();
+    const onAbort = (): void => {
+      void killPtyTree();
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
     const sanitizer = createTerminalSanitizer();
     child.onData((data) => {
@@ -166,10 +174,11 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
       if (capture) stdout += text;
       onOutput?.(text, 'stdout');
     });
-    child.onExit(({ exitCode }) => {
+    child.onExit(async ({ exitCode }) => {
       signal?.removeEventListener('abort', onAbort);
-      // Descendants can outlive the root process and keep the worktree locked; kill whatever is left.
-      killPtyTree();
+      // Descendants that outlived the root may keep the worktree locked. taskkill can only find
+      // those still linked to a live parent, so this is best effort; wait for it before resolving.
+      await killPtyTree();
       // Releases the pseudo-console.
       try {
         child.kill();
