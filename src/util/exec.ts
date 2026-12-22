@@ -153,10 +153,11 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
   });
 
   let stdout = '';
+  const killPtyTree = (): void => {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill());
+  };
   return new Promise<ExecResult>((resolve) => {
-    const onAbort = (): void => {
-      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill());
-    };
+    const onAbort = (): void => killPtyTree();
     signal?.addEventListener('abort', onAbort, { once: true });
     const sanitizer = createTerminalSanitizer();
     child.onData((data) => {
@@ -167,7 +168,9 @@ async function runInPseudoConsole(spec: SpawnSpec, options: ExecOptions): Promis
     });
     child.onExit(({ exitCode }) => {
       signal?.removeEventListener('abort', onAbort);
-      // Releases the pseudo-console; the process itself has already exited.
+      // Descendants can outlive the root process and keep the worktree locked; kill whatever is left.
+      killPtyTree();
+      // Releases the pseudo-console.
       try {
         child.kill();
       } catch {
