@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { runChecked, type ProcessRunner } from '../util/exec.js';
 
@@ -123,7 +123,7 @@ export class Git implements GitApi {
   }
 
   /** The worktree of this repository registered at `path`, if there is one. */
-  private async findWorktree(path: string): Promise<{ branch?: string } | undefined> {
+  private async findWorktree(path: string): Promise<{ branch?: string; locked: boolean } | undefined> {
     const wanted = canonical(path);
     const listing = await this.git(['worktree', 'list', '--porcelain']);
     for (const block of listing.split(/\r?\n\r?\n/)) {
@@ -131,7 +131,10 @@ export class Git implements GitApi {
       const listed = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
       if (listed === undefined || canonical(listed) !== wanted) continue;
       const ref = lines.find((line) => line.startsWith('branch '))?.slice('branch '.length);
-      return { branch: ref?.replace(/^refs\/heads\//, '') };
+      return {
+        branch: ref?.replace(/^refs\/heads\//, ''),
+        locked: lines.some((line) => line === 'locked' || line.startsWith('locked ')),
+      };
     }
     return undefined;
   }
@@ -162,12 +165,19 @@ export class Git implements GitApi {
 
   async removeWorktree(path: string): Promise<void> {
     if (existsSync(path)) {
-      // Only git deletes files here: a path it does not know, or refuses to
-      // remove (for example a locked worktree), is left untouched.
-      if (!(await this.findWorktree(path))) {
+      // Only paths registered to this clone are deleted; a path it does not know is left untouched.
+      const worktree = await this.findWorktree(path);
+      if (!worktree) {
         throw new Error(`${path} is not a worktree of this repository; refusing to delete it`);
       }
-      await this.git(['worktree', 'remove', '--force', path]);
+      try {
+        await this.git(['worktree', 'remove', '--force', path]);
+      } catch (error) {
+        // Windows refuses to delete a directory that a leftover process has as its cwd, and git can
+        // leave it half-removed (its .git file gone) with the registration kept. Locked worktrees stay.
+        if (worktree.locked) throw error;
+        await rm(path, { recursive: true, force: true });
+      }
     }
     await this.git(['worktree', 'prune']);
   }

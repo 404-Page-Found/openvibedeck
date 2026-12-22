@@ -130,6 +130,17 @@ describe('Git (integration)', () => {
     expect(existsSync(path)).toBe(false);
   });
 
+  it('removes a half-removed worktree whose .git file is gone', async () => {
+    const path = join(base, 'worktrees', 'issue-6');
+    await git.ensureWorktree({ path, branch: 'ovd/issue-6', startPoint: 'origin/main', reset: false });
+    rmSync(join(path, '.git'));
+    writeFileSync(join(path, 'leftover.txt'), 'left behind\n');
+
+    await git.removeWorktree(path);
+    expect(existsSync(path)).toBe(false);
+    expect(run(clone, 'worktree', 'list')).not.toContain('issue-6');
+  });
+
   it('fetches a branch into its remote-tracking ref in a single-branch clone', async () => {
     run(clone, 'push', 'origin', 'origin/main:refs/heads/feature');
     const single = join(base, 'single');
