@@ -307,13 +307,13 @@ export function App({
               <Text color={CHECK_STYLE[pr.checkStatus].color}>{pad(CHECK_STYLE[pr.checkStatus].label, 9)}</Text>
               <Text color={threadCountColor(pr.unresolvedThreads)}>{pad(threadCountLabel(pr.unresolvedThreads), 9)}</Text>
               <Text color="red">{pad(pr.hasMergeConflicts ? 'merge conflicts' : '', 16)}</Text>
+              <QueueBadge task={deck.queue.get(pullRequestKey(pr.number))} />
               {truncate(cleanLine(pr.title), Math.max(10, width - 100))}
               <Text color="gray">
                 {'  '}@{cleanLine(pr.author)}
                 {pr.isDraft ? '  draft' : ''}
                 {pr.isFork ? '  fork' : ''}
               </Text>
-              <QueueBadge task={deck.queue.get(pullRequestKey(pr.number))} />
             </>
           )}
         />
