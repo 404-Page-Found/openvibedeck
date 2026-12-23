@@ -127,6 +127,16 @@ describe('config', () => {
     expect((await loadConfig(project, 'ovd.config.yaml', [], userDirectory, 'acme/app')).config.concurrency).toBe(4);
   });
 
+  it('does not let a repository name escape the user config directory', async () => {
+    const userDirectory = join(directory, 'user');
+    mkdirSync(userDirectory);
+    mkdirSync(join(directory, 'escape'));
+    writeFileSync(join(directory, 'escape', 'ovd.config.yaml'), 'concurrency: 9\n');
+    for (const repo of ['../../escape', '..\\..\\escape', 'acme/..']) {
+      expect((await loadConfig(directory, undefined, [], userDirectory, repo)).config.concurrency).toBe(2);
+    }
+  });
+
   it('uses the user config directory only when no project config exists', async () => {
     const userDirectory = join(directory, 'user');
     const project = join(directory, 'project');

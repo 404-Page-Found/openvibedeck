@@ -131,7 +131,7 @@ did not list stay open, and the agent explains them in its final reply.
 
 ## Configuration
 
-Project settings live outside the repository, so they cannot be committed by accident. Copy
+Project settings are stored outside the repository by default, so they cannot be committed by accident. Copy
 [`ovd.config.example.yaml`](ovd.config.example.yaml) to
 `~/.ovd/config/<owner>/<repo>/ovd.config.yaml` (`.yml` also works), where `<owner>/<repo>` is the
 target repository (`--repo`, or the `origin` remote of the clone). Pass `--config` to use another

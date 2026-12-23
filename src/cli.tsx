@@ -19,7 +19,8 @@ Usage:
   ovd doctor [options]   Check configuration, authentication and agent CLIs
 
 Options:
-  -c, --config <path>    Config file (default: ~/.ovd/config/<owner>/<repo>/ovd.config.yaml, or ~/.ovd/ovd.config.yaml)
+  -c, --config <path>    Config file (default: ~/.ovd/config/<owner>/<repo>/ovd.config.yaml, or ~/.ovd/ovd.config.yaml;
+                         a deprecated ovd.config.yaml in the current directory or repository root is also read)
   -r, --repo <owner/name>  Target repository; must be the one this clone's origin points to
   -a, --agent <id>       Default agent (${listAgents()
     .map((agent) => agent.id)

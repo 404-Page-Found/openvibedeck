@@ -13,7 +13,7 @@ export interface LoadedConfig {
   path?: string;
 }
 
-const REPO_SLUG = /^[^/\s]+\/[^/\s]+$/;
+const REPO_SLUG = /^(?!\.{1,2}$)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/;
 
 /**
  * Loads `explicitPath` (relative to `directory`). Otherwise uses the first config file found in
