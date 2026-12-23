@@ -109,6 +109,44 @@ describe('config', () => {
     expect((await loadConfig(nested, undefined, [directory])).config.concurrency).toBe(7);
   });
 
+  it('reads the per-repository config from the user directory, ahead of legacy project files', async () => {
+    const userDirectory = join(directory, 'user');
+    const repoConfigDirectory = join(userDirectory, 'config', 'acme', 'app');
+    const project = join(directory, 'project');
+    mkdirSync(repoConfigDirectory, { recursive: true });
+    mkdirSync(project);
+    writeFileSync(join(repoConfigDirectory, 'ovd.config.yaml'), 'worktreeDir: work/trees\nconcurrency: 6\n');
+    writeFileSync(join(project, 'ovd.config.yaml'), 'concurrency: 4\n');
+
+    const { config, path } = await loadConfig(project, undefined, [], userDirectory, 'acme/app');
+    expect(path).toBe(join(repoConfigDirectory, 'ovd.config.yaml'));
+    expect(config.concurrency).toBe(6);
+    expect(config.worktreeDir).toBe(join(repoConfigDirectory, 'work', 'trees'));
+
+    expect((await loadConfig(project, undefined, [], userDirectory, 'acme/other')).config.concurrency).toBe(4);
+    expect((await loadConfig(project, 'ovd.config.yaml', [], userDirectory, 'acme/app')).config.concurrency).toBe(4);
+  });
+
+  it('does not let a repository name escape the user config directory', async () => {
+    const userDirectory = join(directory, 'user');
+    mkdirSync(join(directory, 'escape'), { recursive: true });
+    mkdirSync(join(userDirectory, 'app'), { recursive: true });
+    writeFileSync(join(directory, 'escape', 'ovd.config.yaml'), 'concurrency: 9\n');
+    writeFileSync(join(userDirectory, 'app', 'ovd.config.yaml'), 'concurrency: 9\n');
+    for (const repo of ['../../escape', '..\\..\\escape', 'acme/..', '../app', './app']) {
+      expect((await loadConfig(directory, undefined, [], userDirectory, repo)).config.concurrency).toBe(2);
+    }
+  });
+
+  it('matches the repository directory regardless of letter case', async () => {
+    const userDirectory = join(directory, 'user');
+    mkdirSync(join(userDirectory, 'config', 'Acme', 'App'), { recursive: true });
+    writeFileSync(join(userDirectory, 'config', 'Acme', 'App', 'ovd.config.yaml'), 'concurrency: 6\n');
+    for (const repo of ['acme/app', 'ACME/APP', 'Acme/App']) {
+      expect((await loadConfig(directory, undefined, [], userDirectory, repo)).config.concurrency).toBe(6);
+    }
+  });
+
   it('uses the user config directory only when no project config exists', async () => {
     const userDirectory = join(directory, 'user');
     const project = join(directory, 'project');

@@ -1,4 +1,5 @@
-# OpenVibeDeck configuration. Copy to ovd.config.yaml in the repository you run ovd from.
+# OpenVibeDeck configuration. Copy to ~/.ovd/config/<owner>/<repo>/ovd.config.yaml (replace <owner>/<repo>
+# with the target repository).
 # Every key is optional; the values below are the defaults unless noted.
 # Never put tokens in this file (including under agents.<id>.env): ovd authenticates through
 # `gh` or GH_TOKEN / GITHUB_TOKEN.

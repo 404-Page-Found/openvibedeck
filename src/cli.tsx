@@ -19,7 +19,8 @@ Usage:
   ovd doctor [options]   Check configuration, authentication and agent CLIs
 
 Options:
-  -c, --config <path>    Config file (default: ovd.config.yaml here, in the repository root, or ~/.ovd)
+  -c, --config <path>    Config file (default: ~/.ovd/config/<owner>/<repo>/ovd.config.{yaml,yml}, or ~/.ovd/ovd.config.{yaml,yml};
+                         a deprecated ovd.config.{yaml,yml} in the current directory or repository root is also read)
   -r, --repo <owner/name>  Target repository; must be the one this clone's origin points to
   -a, --agent <id>       Default agent (${listAgents()
     .map((agent) => agent.id)
@@ -88,7 +89,17 @@ async function main(): Promise<number> {
 
   const cwd = process.cwd();
   const repoRoot = await Git.findRoot(spawnRunner, cwd).catch(() => undefined);
-  const loaded = await loadConfig(cwd, values.config, repoRoot === undefined ? [] : [repoRoot]);
+  const originRepo =
+    repoRoot === undefined
+      ? undefined
+      : await new Git(spawnRunner, repoRoot).remoteRepo().catch(() => undefined);
+  const loaded = await loadConfig(
+    cwd,
+    values.config,
+    repoRoot === undefined ? [] : [repoRoot],
+    undefined,
+    values.repo ?? originRepo,
+  );
   // Re-validate so command-line overrides get the same checks as the file.
   const config: Config = parseConfig({
     ...loaded.config,

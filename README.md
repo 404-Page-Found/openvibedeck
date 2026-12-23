@@ -131,10 +131,14 @@ did not list stay open, and the agent explains them in its final reply.
 
 ## Configuration
 
-Copy [`ovd.config.example.yaml`](ovd.config.example.yaml) to `ovd.config.yaml` in the
-repository you run `ovd` from (or pass `--config`); it is looked up in the current
-directory and then in the repository root. If neither exists, `~/.ovd/ovd.config.yaml` is used
-as a user-wide config. Every key is optional. Unknown keys and
+Project settings are stored outside the repository by default, so they cannot be committed by accident. Copy
+[`ovd.config.example.yaml`](ovd.config.example.yaml) to
+`~/.ovd/config/<owner>/<repo>/ovd.config.yaml` (`.yml` also works), where `<owner>/<repo>` is the
+target repository (`--repo`, or the `origin` remote of the clone). Pass `--config` to use another
+file. Relative `worktreeDir` values are resolved against the directory of the config file used.
+The lookup order is `--config`, then the per-repository file, then a legacy `ovd.config.yaml` in
+the current directory or the repository root (still read for compatibility, but deprecated), then
+`~/.ovd/ovd.config.yaml` as a user-wide config. Every key is optional. Unknown keys and
 wrongly typed values are rejected everywhere, including under `agents.<id>`, where each
 agent accepts only the common keys and its own extra settings listed below.
 
