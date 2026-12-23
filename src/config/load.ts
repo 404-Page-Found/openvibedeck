@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -19,6 +19,26 @@ const isRepoSlug = (repo: string): boolean => {
 };
 
 /**
+ * GitHub names are case-insensitive, so match existing directories ignoring case, preferring an
+ * exact match.
+ */
+async function repoConfigDirectories(userDirectory: string, repo: string): Promise<string[]> {
+  const [owner = '', name = ''] = repo.split('/');
+  const matching = async (parent: string, wanted: string): Promise<string[]> =>
+    (await readdir(parent).catch(() => []))
+      .filter((entry) => entry.toLowerCase() === wanted.toLowerCase())
+      .sort((a, b) => Number(b === wanted) - Number(a === wanted));
+  const configRoot = join(userDirectory, 'config');
+  const directories: string[] = [];
+  for (const ownerDir of await matching(configRoot, owner)) {
+    for (const nameDir of await matching(join(configRoot, ownerDir), name)) {
+      directories.push(join(configRoot, ownerDir, nameDir));
+    }
+  }
+  return directories;
+}
+
+/**
  * Loads `explicitPath` (relative to `directory`). Otherwise uses the first config file found in
  * `userDirectory`/config/<owner>/<repo> (when `repo` is given), then the legacy locations
  * `directory` and `fallbackDirectories` (such as the repository root), then `userDirectory`
@@ -31,11 +51,7 @@ export async function loadConfig(
   userDirectory = join(homedir(), '.ovd'),
   repo?: string,
 ): Promise<LoadedConfig> {
-  // GitHub names are case-insensitive, so also try the lowercase directory.
-  const repoDirectories =
-    repo !== undefined && isRepoSlug(repo)
-      ? [...new Set([repo, repo.toLowerCase()])].map((slug) => join(userDirectory, 'config', ...slug.split('/')))
-      : [];
+  const repoDirectories = repo !== undefined && isRepoSlug(repo) ? await repoConfigDirectories(userDirectory, repo) : [];
   const path = explicitPath
     ? resolve(directory, explicitPath)
     : [...repoDirectories, directory, ...fallbackDirectories, userDirectory]

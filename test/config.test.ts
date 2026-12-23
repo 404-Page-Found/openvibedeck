@@ -140,9 +140,11 @@ describe('config', () => {
 
   it('matches the repository directory regardless of letter case', async () => {
     const userDirectory = join(directory, 'user');
-    mkdirSync(join(userDirectory, 'config', 'acme', 'app'), { recursive: true });
-    writeFileSync(join(userDirectory, 'config', 'acme', 'app', 'ovd.config.yaml'), 'concurrency: 6\n');
-    expect((await loadConfig(directory, undefined, [], userDirectory, 'ACME/APP')).config.concurrency).toBe(6);
+    mkdirSync(join(userDirectory, 'config', 'Acme', 'App'), { recursive: true });
+    writeFileSync(join(userDirectory, 'config', 'Acme', 'App', 'ovd.config.yaml'), 'concurrency: 6\n');
+    for (const repo of ['acme/app', 'ACME/APP', 'Acme/App']) {
+      expect((await loadConfig(directory, undefined, [], userDirectory, repo)).config.concurrency).toBe(6);
+    }
   });
 
   it('uses the user config directory only when no project config exists', async () => {
