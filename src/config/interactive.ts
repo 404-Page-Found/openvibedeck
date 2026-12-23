@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -60,10 +60,19 @@ const showFlag = (value: boolean): string => (value ? 'yes' : 'no');
 const askOptionalText = (prompter: Prompter, label: string, current: string | undefined) =>
   ask(prompter, label, current, showText, (raw) => ok(raw === '-' ? undefined : raw));
 
-const askChoice = <T extends string>(prompter: Prompter, label: string, current: T, options: readonly T[]) =>
-  ask(prompter, label, current, (value) => value, (raw) =>
+/** A current value that is not one of `options` (e.g. an unregistered agent) is never kept silently. */
+const askChoice = <T extends string>(
+  prompter: Prompter,
+  label: string,
+  current: T,
+  options: readonly T[],
+): Promise<T> => {
+  const known = options.includes(current);
+  if (!known) prompter.print(`  "${current}" is not a valid choice; pick one of: ${options.join(', ')}`);
+  return ask(prompter, label, known ? current : (options[0] as T), (value) => value, (raw) =>
     options.includes(raw as T) ? ok(raw as T) : fail(`expected one of: ${options.join(', ')}`),
   );
+};
 
 const askBoolean = (prompter: Prompter, label: string, current: boolean) =>
   ask(prompter, label, current, showFlag, (raw) => {
@@ -161,16 +170,39 @@ export async function configFileFor(repo: string, userDirectory = join(homedir()
   return join(userDirectory, 'config', owner, name, CONFIG_FILE_NAMES[0] ?? 'ovd.config.yaml');
 }
 
-async function saveConfig(path: string, config: Config): Promise<void> {
+const alreadyExists = (path: string): Error =>
+  new Error(`A config file already exists at ${path}. Run "ovd config edit" to change it.`);
+
+/**
+ * `create` fails if the file exists, so concurrent setups cannot overwrite each other. `replace`
+ * writes a temporary file first, so a failed write leaves the previous contents in place.
+ */
+async function saveConfig(path: string, config: Config, mode: 'create' | 'replace'): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, renderConfigYaml(config), 'utf8');
+  const content = renderConfigYaml(config);
+  if (mode === 'create') {
+    await writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
+    return;
+  }
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    await writeFile(temporary, content, 'utf8');
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 export async function setupConfig(path: string, prompter: Prompter, agentIds: readonly string[]): Promise<void> {
-  if (existsSync(path)) {
-    throw new Error(`A config file already exists at ${path}. Run "ovd config edit" to change it.`);
+  if (existsSync(path)) throw alreadyExists(path);
+  const config = await promptConfig(prompter, parseConfig({}), agentIds);
+  try {
+    await saveConfig(path, config, 'create');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw alreadyExists(path);
+    throw error;
   }
-  await saveConfig(path, await promptConfig(prompter, parseConfig({}), agentIds));
 }
 
 export async function editConfig(path: string, prompter: Prompter, agentIds: readonly string[]): Promise<void> {
@@ -183,5 +215,12 @@ export async function editConfig(path: string, prompter: Prompter, agentIds: rea
   } catch (error) {
     throw new Error(`Could not parse ${path}: ${(error as Error).message}`);
   }
-  await saveConfig(path, await promptConfig(prompter, parseConfig(raw), agentIds));
+  let current: Config;
+  try {
+    current = parseConfig(raw);
+  } catch (error) {
+    prompter.print(`The existing config is invalid, so defaults are shown instead:\n${(error as Error).message}`);
+    current = parseConfig({});
+  }
+  await saveConfig(path, await promptConfig(prompter, current, agentIds), 'replace');
 }
