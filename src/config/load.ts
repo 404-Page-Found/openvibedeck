@@ -25,7 +25,12 @@ const isRepoSlug = (repo: string): boolean => {
 async function repoConfigDirectories(userDirectory: string, repo: string): Promise<string[]> {
   const [owner = '', name = ''] = repo.split('/');
   const matching = async (parent: string, wanted: string): Promise<string[]> =>
-    (await readdir(parent).catch(() => []))
+    (
+      await readdir(parent).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return [];
+        throw error;
+      })
+    )
       .filter((entry) => entry.toLowerCase() === wanted.toLowerCase())
       .sort((a, b) => Number(b === wanted) - Number(a === wanted));
   const configRoot = join(userDirectory, 'config');
