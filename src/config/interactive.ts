@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -186,7 +186,9 @@ async function saveConfig(path: string, config: Config, mode: 'create' | 'replac
   }
   const temporary = `${path}.${process.pid}.tmp`;
   try {
+    const { mode } = await stat(path);
     await writeFile(temporary, content, 'utf8');
+    await chmod(temporary, mode & 0o777);
     await rename(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true });

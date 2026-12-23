@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -105,6 +105,14 @@ describe('interactive config', () => {
     expect(prompter.printed.some((line) => line.includes('invalid'))).toBe(true);
     const { config } = await loadConfig(directory, path);
     expect(config.concurrency).toBe(2);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps the permissions of an existing config when editing it', async () => {
+    const path = join(directory, 'ovd.config.yaml');
+    writeFileSync(path, 'concurrency: 2\n');
+    chmodSync(path, 0o600);
+    await editConfig(path, scriptedPrompter([]), AGENTS);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
   it('refuses to overwrite an existing config in setup', async () => {
