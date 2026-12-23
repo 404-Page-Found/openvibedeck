@@ -131,11 +131,20 @@ did not list stay open, and the agent explains them in its final reply.
 
 ## Configuration
 
-Project settings are stored outside the repository by default, so they cannot be committed by accident. Copy
-[`ovd.config.example.yaml`](ovd.config.example.yaml) to
-`~/.ovd/config/<owner>/<repo>/ovd.config.yaml` (`.yml` also works), where `<owner>/<repo>` is the
-target repository (`--repo`, or the `origin` remote of the clone). Pass `--config` to use another
-file. Relative `worktreeDir` values are resolved against the directory of the config file used.
+Project settings are stored outside the repository by default, so they cannot be committed by accident.
+The easiest way to create the file is the interactive setup, run inside the clone (or with `--repo`):
+
+```sh
+ovd config setup    # create the config for the target repository, asking for each common setting
+ovd config edit     # change an existing config; press Enter to keep a value, "-" to clear one
+```
+
+Both write `~/.ovd/config/<owner>/<repo>/ovd.config.yaml` (`<owner>/<repo>` is the target repository:
+`--repo`, or the `origin` remote of the clone). `setup` refuses to overwrite an existing file. `edit`
+rewrites the file, so comments in it are not kept; agent-specific settings are kept as they are and
+can be changed by editing the file. Alternatively, copy
+[`ovd.config.example.yaml`](ovd.config.example.yaml) to that path by hand. `.yml` also works.
+Pass `--config` to use another file with either command. Relative `worktreeDir` values are resolved against the directory of the config file used.
 The lookup order is `--config`, then the per-repository file, then a legacy `ovd.config.yaml` in
 the current directory or the repository root (still read for compatibility, but deprecated), then
 `~/.ovd/ovd.config.yaml` as a user-wide config. Every key is optional. Unknown keys and

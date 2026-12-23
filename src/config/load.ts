@@ -13,7 +13,7 @@ export interface LoadedConfig {
   path?: string;
 }
 
-const isRepoSlug = (repo: string): boolean => {
+export const isRepoSlug = (repo: string): boolean => {
   const parts = repo.split('/');
   return parts.length === 2 && parts.every((part) => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..');
 };
@@ -22,7 +22,7 @@ const isRepoSlug = (repo: string): boolean => {
  * GitHub names are case-insensitive, so match existing directories ignoring case, preferring an
  * exact match.
  */
-async function repoConfigDirectories(userDirectory: string, repo: string): Promise<string[]> {
+export async function repoConfigDirectories(userDirectory: string, repo: string): Promise<string[]> {
   const [owner = '', name = ''] = repo.split('/');
   const matching = async (parent: string, wanted: string): Promise<string[]> =>
     (
