@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { render } from 'ink';
 import { getAgent, listAgents } from './agents/registry.js';
 import { loadConfig, resolveWorktreeRoot } from './config/load.js';
+import { configFileFor, createTerminalPrompter, editConfig, setupConfig } from './config/interactive.js';
 import { parseConfig, type Config } from './config/schema.js';
 import { Deck } from './core/deck.js';
 import { JobRunner } from './core/jobs.js';
@@ -17,6 +19,8 @@ const HELP = `OpenVibeDeck - turn GitHub issues into pull requests and drive PRs
 Usage:
   ovd [options]          Start the TUI (run inside a clone of the target repository)
   ovd doctor [options]   Check configuration, authentication and agent CLIs
+  ovd config setup       Interactively create the configuration for the target repository
+  ovd config edit        Interactively edit the existing configuration (values are kept unless changed)
 
 Options:
   -c, --config <path>    Config file (default: ~/.ovd/config/<owner>/<repo>/ovd.config.{yaml,yml}, or ~/.ovd/ovd.config.{yaml,yml};
@@ -83,7 +87,7 @@ async function main(): Promise<number> {
     return 0;
   }
   const command = positionals[0] ?? 'tui';
-  if (command !== 'tui' && command !== 'doctor') {
+  if (command !== 'tui' && command !== 'doctor' && command !== 'config') {
     throw new Error(`Unknown command "${command}". Run "ovd --help".`);
   }
 
@@ -93,6 +97,10 @@ async function main(): Promise<number> {
     repoRoot === undefined
       ? undefined
       : await new Git(spawnRunner, repoRoot).remoteRepo().catch(() => undefined);
+  // Checked before the config is loaded, so an invalid config can still be repaired with `ovd config edit`.
+  if (command === 'config') {
+    return configCommand(positionals[1], values.config, values.repo ?? originRepo, cwd);
+  }
   const loaded = await loadConfig(
     cwd,
     values.config,
@@ -174,6 +182,36 @@ async function main(): Promise<number> {
   await app.waitUntilExit();
   for (const name of signals) process.off(name, shutdown);
   deck.stop();
+  return 0;
+}
+
+async function configCommand(
+  action: string | undefined,
+  explicitPath: string | undefined,
+  repo: string | undefined,
+  cwd: string,
+): Promise<number> {
+  if (action !== 'setup' && action !== 'edit') throw new Error('Usage: ovd config setup|edit');
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new Error(`"ovd config ${action}" needs an interactive terminal.`);
+  }
+  const path = explicitPath
+    ? resolve(cwd, explicitPath)
+    : repo !== undefined
+      ? await configFileFor(repo)
+      : undefined;
+  if (path === undefined) {
+    throw new Error('Could not determine the target repository. Pass --repo <owner/name>, run inside a clone of it, or pass --config <path>.');
+  }
+  const agentIds = listAgents().map((agent) => agent.id);
+  const prompter = createTerminalPrompter();
+  try {
+    if (action === 'setup') await setupConfig(path, prompter, agentIds);
+    else await editConfig(path, prompter, agentIds);
+  } finally {
+    prompter.close();
+  }
+  process.stdout.write(`Saved ${path}\n`);
   return 0;
 }
 
