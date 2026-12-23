@@ -13,7 +13,10 @@ export interface LoadedConfig {
   path?: string;
 }
 
-const REPO_SLUG = /^(?!\.{1,2}$)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/;
+const isRepoSlug = (repo: string): boolean => {
+  const parts = repo.split('/');
+  return parts.length === 2 && parts.every((part) => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..');
+};
 
 /**
  * Loads `explicitPath` (relative to `directory`). Otherwise uses the first config file found in
@@ -28,8 +31,11 @@ export async function loadConfig(
   userDirectory = join(homedir(), '.ovd'),
   repo?: string,
 ): Promise<LoadedConfig> {
+  // GitHub names are case-insensitive, so also try the lowercase directory.
   const repoDirectories =
-    repo !== undefined && REPO_SLUG.test(repo) ? [join(userDirectory, 'config', ...repo.split('/'))] : [];
+    repo !== undefined && isRepoSlug(repo)
+      ? [...new Set([repo, repo.toLowerCase()])].map((slug) => join(userDirectory, 'config', ...slug.split('/')))
+      : [];
   const path = explicitPath
     ? resolve(directory, explicitPath)
     : [...repoDirectories, directory, ...fallbackDirectories, userDirectory]
